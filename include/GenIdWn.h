@@ -17,9 +17,7 @@ public:
 // Dialog Data
 	enum { IDD = IDD_Add_ID };
 
-	CTime time = CTime::GetCurrentTime();
-
-	CString Year  = L"2024";
+	CString Year  = L"2020";
 	CString Month = L"01";
 	CString Day10 = L"0";
 	CString Day1  = L"1";
@@ -31,9 +29,6 @@ public:
 	afx_msg void OnBnClickedDay1(UINT unID);
 	afx_msg void OnBnClickedIndex(UINT unID);
 
-	virtual BOOL OnInitDialog();
-
-
 	void UpdateWindow();
 
 	CString Name() { return Year + Month + Day10 + Day1 + Index; };
@@ -41,4 +36,5 @@ protected:
 	virtual void DoDataExchange(CDataExchange* pDX);    // DDX/DDV support
 
 	DECLARE_MESSAGE_MAP()
+
 };

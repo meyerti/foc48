@@ -27,9 +27,8 @@ public:
 			close();
 		}
 		//
-		if (pFile == NULL) MessageBox(NULL, L"Failed to open ", fName, NULL);
-		//
-		if (mode == "w") fprintf(pFile, "<?xml version=\"1.1\" encoding=\"UTF-8\"?>\n");
+		if (pFile == NULL) MessageBoxW(NULL, L"Failed to open ", fName, NULL);
+		else if (mode == "w") fprintf(pFile, "<?xml version=\"1.1\" encoding=\"UTF - 8\"?>\n");
 	}
 
 	void closeElement() {
@@ -67,7 +66,7 @@ public:
 	
 	void print(CString tag, CString fmt, double val, CString comment)
 	{
-		fmt = L"<" + tag + L">" + fmt + L"</" + tag + L"> <!--" + comment + "-->\n"; 
+		fmt = L"<" + tag + L">" + fmt + L"</" + tag + L"> <!" + comment + ">\n"; 
 		fprintf(pFile, (CStringA)fmt, val);
 	}
 

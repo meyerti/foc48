@@ -36,6 +36,12 @@ class Parameters
 public:
 	explicit Parameters(){
 		mySet_mskEHM = 0;
+		nStable_Delay_Frames = 7;		// this is set by xml <mySet_Stable_Delay_Frames>
+		nCal_Interval = 3000;
+		nCal_Arm_Count = 3;		//<mySet_Arm_Cal_Count> // 0-100, default is 3, how many times to calculate
+		nCal_Arm_AVG = 1;		//	<mySet_Arm_Cal_Frames> // 1-30, defarult is 1, how many frames to average before calculate
+		nSkip_ON = 17;			//<mySet_Arm_SKIP_Frames>		// default is 17
+		nSkip_OFF = 14;			//<mySet_OFF_SKIP_Frames>		// default is 7
 	};
 
 private:
@@ -87,6 +93,7 @@ private:
 
 
 	int         exposureTime = 100;
+	int         exposureTime2 = -1;
 	unsigned    slowBufferSize = 501;
 	unsigned    fastBufferSize = 15;
 	unsigned    peakBufferSize = 21;
@@ -116,19 +123,41 @@ private:
 
 	CString outFileVar = L"FOC_OUTFILE";
 
-	CString videoFile  = L"C:\\Labhub\\Import\\myrPlate_Video.bin";
-
 	CString exportPath = L"C:\\Labhub\\FOC48_DATA";
 
 	CString suffix = L"";
 	CString expName = L"";
 	CString meaName = L"";
 
-	int mySet_mskEHM; // 0x12345678
-
+	int mySet_mskEHM;		// 0x12345678
+	int nStable_Delay_Frames;	// this is set by xml <mySet_Stable_Delay_Frames>
+	int nCal_Interval;		//<mySet_Cal_Interval> // Frame interval for auto-recalcualte 3000-3000000, default is 3000. If  MY_AUTO_CAL_ON is not on, this value is useless.
+	int nCal_Arm_Count;		//<mySet_Arm_Cal_Count> // 0-100, default is 3, how many times to calculate
+	int nCal_Arm_AVG;		//	<mySet_Arm_AVG_Frames> // 1-30, defarult is 1, how many frames to average before calculate
+	int nSkip_ON;			//<mySet_Arm_SKIP_Frames>		// default is 17
+	int nSkip_OFF;			//<mySet_OFF_SKIP_Frames>		// default is 14
 public:
-
-	int		get_mySet_mskEHM(void){ return mySet_mskEHM; }
+	// 1: nCal_Interval; 2: nCal_Arm_Count; 3: nCal_Arm_AVG;
+	int		get_Cal_Val(const unsigned short nVal = 1){
+		switch (nVal)
+		{
+		case 1:
+			return nCal_Interval;
+		case 2:
+			return nCal_Arm_Count;
+		case 3:
+			return nCal_Arm_AVG;
+		case 4:
+			return nSkip_ON;
+		case 5:
+			return nSkip_OFF;
+		default:
+			break;
+		}
+		return -1;
+	};
+	int		get_Stable_Delay_Frames(){ return nStable_Delay_Frames; };
+	int		get_mySet_mskEHM(void){ return mySet_mskEHM; };
 	int		GetArduinoCOM(void) { return arduinoCOM; };
 	void	SetArduinoCOM(int iIn) { arduinoCOM = iIn; };
 
@@ -154,11 +183,7 @@ public:
 	bool    ReverseY(int    iIn = -1) { if (iIn >= 0) bReverseY = iIn > 0; return bReverseY; };
 	double  FrameRate(double dIn = -1.0) { if (dIn >= 0) frameRate = dIn;    return frameRate; };
 	//CString ExportPath(void)                  { return exportPath; };
-	
 	CString ExportPath(CString sIn = L"") { if (!sIn.IsEmpty()) exportPath = sIn;  return exportPath; };
-
-	CString VideoFile(CString sIn = L"") { if (!sIn.IsEmpty()) videoFile = sIn;  return videoFile; };
-
 	//CString Suffix(void)					  { return suffix; };
 	CString Suffix(CString sIn = L"") { if (!sIn.IsEmpty()) suffix = sIn;  return suffix; };
 	CString ExpName(CString sIn = L"") { if (!sIn.IsEmpty()) expName = sIn;  return expName; };
@@ -191,6 +216,7 @@ public:
 	uint64_t XOffset(int    iIn = -1) { if (iIn >= 0) xOffset = iIn; return xOffset; };
 	uint64_t YOffset(int    iIn = -1) { if (iIn >= 0) yOffset = iIn; return yOffset; };
 	uint32_t ExposureTime(int    iIn = -1) { if (iIn >= 0) exposureTime = iIn; return exposureTime; };
+	int ExposureTime2(int    iIn = -1) { if (iIn >= 0) exposureTime2 = iIn; return exposureTime2; };
 	uint32_t FastBufferSize(int    iIn = -1) { if (iIn >= 0) fastBufferSize = iIn; return fastBufferSize; };
 	uint32_t SlowBufferSize(int    iIn = -1) { if (iIn >= 0) slowBufferSize = iIn; return slowBufferSize; };
 	uint32_t PeakBufferSize(int    iIn = -1) { if (iIn >= 0) peakBufferSize = iIn; return peakBufferSize; };
@@ -215,6 +241,15 @@ public:
 	bool    SaveVideo(int    iIn = -1) { if (iIn >= 0) bSaveVideo = iIn > 0; return  bSaveVideo; };
 	bool    CompressVideo(int    iIn = -1) { if (iIn >= 0) bCompressVideo = iIn > 0; return  bCompressVideo; };
 	bool    SaveTraceStats(int    iIn = -1) { if (iIn >= 0) bSaveTraceStats = iIn > 0; return  bSaveTraceStats; };
+
+
+	void myStrHex2Int(const char *pIn, int &nOut)
+	{
+		int iVal; char strTrim[MY_HEX_BUF_LEN];
+		int n = MyTrimCopy2(strTrim, MY_HEX_BUF_LEN, pIn);
+		if (myStr2Num2(iVal, strTrim, n))// support 0xNNNN for hex 16
+			nOut = iVal;
+	}
 
 	BOOL Parameters::read(CString inParFile)
 
@@ -291,6 +326,9 @@ public:
 		elem = para->FirstChildElement("exposureTime");
 		if (elem != NULL)  elem->QueryIntText(&exposureTime);
 
+		elem = para->FirstChildElement("exposureTime2");
+		if (elem != NULL)  elem->QueryIntText(&exposureTime2);
+
 		elem = para->FirstChildElement("Gain");
 		if (elem != NULL)	elem->QueryDoubleText(&gain);
 
@@ -309,33 +347,31 @@ public:
 		elem = para->FirstChildElement("colorByBase");
 		if (elem != NULL) elem->QueryBoolText(&bColorByBase);
 
-
 		elem = para->FirstChildElement("saveTraceStats");
 		if (elem != NULL) elem->QueryBoolText(&bSaveTraceStats);
-		
-		
+
 		elem = para->FirstChildElement("compressVideo");
 		if (elem != NULL) elem->QueryBoolText(&bCompressVideo);
 
-		
+
 		elem = para->FirstChildElement("useDb");
 		if (elem != NULL) elem->QueryBoolText(&bUseDb);
 
 		elem = para->FirstChildElement("dbHost");
-		if (elem != NULL)  dbHost= CString(elem->GetText());
+		if (elem != NULL)  dbHost = CString(elem->GetText());
 
 		elem = para->FirstChildElement("dbPort");
 		if (elem != NULL)	elem->QueryUnsignedText(&dbPort);
 
 
 		elem = para->FirstChildElement("dbName");
-		if (elem != NULL)  dbName = CString(elem->GetText()); 
-		
+		if (elem != NULL)  dbName = CString(elem->GetText());
+
 		elem = para->FirstChildElement("dbPass");
 		if (elem != NULL)  dbPass = CString(elem->GetText());
 
 
-		
+
 		elem = para->FirstChildElement("externalTrigger");
 		if (elem != NULL) elem->QueryBoolText(&bExternalTrigger);
 
@@ -360,7 +396,7 @@ public:
 
 		elem = para->FirstChildElement("imageBuffer");
 		if (elem != NULL)	elem->QueryIntText(&imageBuffer);
-		
+
 		elem = para->FirstChildElement("peakBufferSize");
 		if (elem != NULL)	elem->QueryUnsignedText(&peakBufferSize);
 
@@ -373,17 +409,38 @@ public:
 		elem = para->FirstChildElement("exportPath");
 		if (elem != NULL)  ExportPath(CString(elem->GetText()));
 
-		elem = para->FirstChildElement("videoFile");
-		if (elem != NULL)  VideoFile(CString(elem->GetText()));
-
 		elem = para->FirstChildElement("mySet_mskEHM");
-		if (elem != NULL)
-		{
-			char strTrim[MY_HEX_BUF_LEN];
-			int n = MyTrimCopy2(strTrim, MY_HEX_BUF_LEN, elem->GetText());
-			if (myStr2Num2(iVal, strTrim, n))// support 0xNNNN for hex 16
-				mySet_mskEHM = iVal;
+		if (elem != NULL){
+			myStrHex2Int(elem->GetText(), mySet_mskEHM);
+			mySet_mskEHM &= (0x02811111 | 0x00000040);	// only suppoerted mask can be set
 		}
+//#define	MY_SHOW_OBJ_KASK	0x00000001
+//#define	MY_CAL_MASK			0x00000010		// re-calculate
+//#define	MY_NEW_METHOD_MASK	0x00000100
+//#define	MY_DSP_POLE_ENABLE	0x00001000		// when ENABLE is toggled, set OK to off
+//#define	MY_MOUSE_TRAP_EX	0x00010000
+//#define	MY_END_ARM_SIZE		0x00800000	// this will measure arm size at each end of the measurement
+//#define	MY_DISABLE_ARM_AUTO	0x02000000	// this will start arm measure and not shift light
+//#define	MY_AUTO_CAL_ON		0x00000040		// if set, after <mySet_Cal_Interval> will do a re-calculate
+
+		elem = para->FirstChildElement("Stable_Delay_Frames");
+		if (elem != NULL) myStrHex2Int(elem->GetText(), nStable_Delay_Frames);
+
+		elem = para->FirstChildElement("mySet_Cal_Interval");
+		if (elem != NULL) myStrHex2Int(elem->GetText(), nCal_Interval);
+
+		elem = para->FirstChildElement("mySet_Arm_Cal_Count");
+		if (elem != NULL) myStrHex2Int(elem->GetText(), nCal_Arm_Count);
+
+		elem = para->FirstChildElement("mySet_Arm_AVG_Frames");
+		if (elem != NULL) myStrHex2Int(elem->GetText(), nCal_Arm_AVG);
+
+		elem = para->FirstChildElement("mySet_Arm_SKIP_Frames");
+		if (elem != NULL) myStrHex2Int(elem->GetText(), nSkip_ON);
+
+		elem = para->FirstChildElement("mySet_OFF_SKIP_Frames");
+		if (elem != NULL) myStrHex2Int(elem->GetText(), nSkip_OFF);
+
 		return true;
 	}
 
@@ -418,7 +475,8 @@ public:
 
 		int ret = RegOpenKeyA(HKEY_CURRENT_USER, myKey, &key);
 
-		if (ret != ERROR_SUCCESS)			{
+		if (ret != ERROR_SUCCESS)
+		{
 			printf("Unable to open registry key\n");
 		}
 
@@ -462,7 +520,7 @@ public:
 	{
 		Xml Xml(fName);
 		//
-		//Xml.openElement(L"Parameter");
+		Xml.openElement(L"Parameter");
 		Xml.print(L"pixThresh",			L"%.0f", GetPixThresh());
 		Xml.print(L"peakThresh",	    L"%.3f", PeakThresh());
 		Xml.print(L"noiseThresh",       L"%.3f", NoiseThresh());

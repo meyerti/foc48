@@ -312,8 +312,8 @@ BOOL SaveDialogWn::OnInitDialog()
 	updateMeaList();
 
 	if (! bInteractive) {
-		SetTimer(ID_CLOSE_TIMER, myD2I(duration * 1000) ,  myCloseDlg); // 10000ms = 10 secs
-		SetTimer(ID_UPDATE_TIMER,          100,  myUpdateTitle); // 10000ms = 10 secs
+		SetTimer(ID_CLOSE_TIMER, myD2I(duration * 1000) , myCloseDlg); // 10000ms = 10 secs
+		SetTimer(ID_UPDATE_TIMER,          100, myUpdateTitle); // 10000ms = 10 secs
 		currTime = (double)clock() / CLOCKS_PER_SEC;
 		closeTime = currTime + duration;
 	}
@@ -405,10 +405,6 @@ void SaveDialogWn::OnBnClickedSaveLast120()
 	saveTime = 120;
 	OnBnClickedSave();
 }
-
-
-
-
 
 void SaveDialogWn::OnBnClickedCancel()
 {

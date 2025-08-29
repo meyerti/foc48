@@ -217,4 +217,3 @@ unsigned long myWaitCOM(unsigned long msTimeOut)
     while (Serial.available() == 0 && (millis() - ss < msTimeOut)) {}
     return Serial.available();
 }
-

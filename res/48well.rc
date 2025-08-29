@@ -13,7 +13,7 @@
 #undef APSTUDIO_READONLY_SYMBOLS
 
 /////////////////////////////////////////////////////////////////////////////
-// Deutsch (Deutschland) resources
+// German (Germany) resources
 
 #if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_DEU)
 LANGUAGE LANG_GERMAN, SUBLANG_GERMAN
@@ -55,12 +55,12 @@ END
 
 #endif    // APSTUDIO_INVOKED
 
-#endif    // Deutsch (Deutschland) resources
+#endif    // German (Germany) resources
 /////////////////////////////////////////////////////////////////////////////
 
 
 /////////////////////////////////////////////////////////////////////////////
-// Englisch (USA) resources
+// English (United States) resources
 
 #if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_ENU)
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
@@ -109,80 +109,83 @@ END
 // Menu
 //
 
-IDR_MAINFRAME MENUEX
+IDR_MAINFRAME MENU
 BEGIN
-    POPUP "File",                           65535,MFT_STRING,MFS_ENABLED
+    POPUP "File"
     BEGIN
-        MENUITEM "&Save",                       ID_FILE_SAVE,MFT_STRING,MFS_ENABLED
-        MENUITEM "&Open...\tCtrl+O",            ID_FILE_OPEN,MFT_STRING,MFS_ENABLED
-        MENUITEM MFT_SEPARATOR
-        MENUITEM "Print Setup...",              ID_FILE_PRINT_SETUP,MFT_STRING,MFS_ENABLED
-        MENUITEM MFT_SEPARATOR
-        MENUITEM "Recent File",                 ID_FILE_MRU_FILE1,MFT_STRING,MFS_GRAYED
-        MENUITEM MFT_SEPARATOR
-        MENUITEM "E&xit",                       ID_APP_EXIT,MFT_STRING,MFS_ENABLED
+        MENUITEM "&Save",                       ID_FILE_SAVE
+        MENUITEM "&Open...\tCtrl+O",            ID_FILE_OPEN
+        MENUITEM SEPARATOR
+        MENUITEM "Print Setup...",              ID_FILE_PRINT_SETUP
+        MENUITEM SEPARATOR
+        MENUITEM "Recent File",                 ID_FILE_MRU_FILE1, GRAYED
+        MENUITEM SEPARATOR
+        MENUITEM "E&xit",                       ID_APP_EXIT
     END
-    POPUP "View",                           65535,MFT_STRING,MFS_ENABLED
+    POPUP "View"
     BEGIN
-        MENUITEM "&Toolbar",                    ID_VIEW_TOOLBAR,MFT_STRING,MFS_ENABLED
-        MENUITEM "&Status Bar",                 ID_VIEW_STATUS_BAR,MFT_STRING,MFS_ENABLED
-        MENUITEM "&ROI Preview\tCtrl+R",        ID_VIEW_ROIPREVIEW,MFT_STRING,MFS_ENABLED
-        MENUITEM "Pole Positions",              ID_VIEW_POLE,MFT_STRING,MFS_ENABLED
-        MENUITEM "Method2 Area",                ID_VIEW_TAG,MFT_STRING,MFS_ENABLED
-        MENUITEM MFT_SEPARATOR
-        MENUITEM "No Trap Mouse",               ID_VIEW_NO_TRAP,MFT_STRING,MFS_ENABLED
+        MENUITEM "&Toolbar",                    ID_VIEW_TOOLBAR
+        MENUITEM "&Status Bar",                 ID_VIEW_STATUS_BAR
+        MENUITEM "&ROI Preview\tCtrl+R",        ID_VIEW_ROIPREVIEW
+        MENUITEM "Pole Positions",              ID_VIEW_POLE
+        MENUITEM "Method2 Area",                ID_VIEW_TAG
+        MENUITEM SEPARATOR
+        MENUITEM "No Trap Mouse",               ID_VIEW_NO_TRAP
     END
-    POPUP "Help",                           65535,MFT_STRING,MFS_ENABLED
+    POPUP "Help"
     BEGIN
-        MENUITEM "&About demo...",              ID_APP_ABOUT,MFT_STRING,MFS_ENABLED
+        MENUITEM "&About demo...",              ID_APP_ABOUT
     END
-    POPUP "Measurement",                    65535,MFT_STRING,MFS_ENABLED
+    POPUP "Measurement"
     BEGIN
-        MENUITEM "Start Measurement",           ID_START_MEASUREMENT,MFT_STRING,MFS_ENABLED
-        MENUITEM "Stop Measurement",            ID_STOP_MEASUREMENT,MFT_STRING,MFS_GRAYED
-        MENUITEM "Use Method2",                 ID_USE_NEW_MED,MFT_STRING,MFS_ENABLED
-        MENUITEM "Re-&Calculate",               ID_RE_CAL,MFT_STRING,MFS_ENABLED
+        MENUITEM "Start Measurement",           ID_START_MEASUREMENT
+        MENUITEM "Stop Measurement",            ID_STOP_MEASUREMENT, GRAYED
+        MENUITEM "Use Method2",                 ID_USE_NEW_MED
+        MENUITEM "Re-&Calculate",               ID_RE_CAL
+        MENUITEM "Measure Arm Size",            ID_ARMSIZE
     END
-    POPUP "Parameter",                      65535,MFT_STRING,MFS_ENABLED
+    POPUP "Parameter"
     BEGIN
-        MENUITEM "Edit Parameter",              ID_PARAMETER_EDITPARAMETER,MFT_STRING,MFS_ENABLED
+        MENUITEM "Edit Parameter",              ID_PARAMETER_EDITPARAMETER
     END
-    POPUP "Camera",                         65535,MFT_STRING,MFS_ENABLED
+    POPUP "Camera"
     BEGIN
-        MENUITEM "start",                       ID_CAMERA_START,MFT_STRING,MFS_ENABLED
-        MENUITEM "stop",                        ID_CAMERA_STOP,MFT_STRING,MFS_ENABLED
+        MENUITEM "start",                       ID_CAMERA_START
+        MENUITEM "stop",                        ID_CAMERA_STOP
+        MENUITEM "EXP+5000",                    ID_CAMERA_E5KP
     END
-    POPUP "Stimulation",                    65535,MFT_STRING,MFS_ENABLED
+    POPUP "Stimulation"
     BEGIN
-        MENUITEM "On\tCtrl+S",                  ID_STIMULATION_ON,MFT_STRING,MFS_ENABLED
-        MENUITEM "Off\tCtrl+s",                 ID_STIMULATION_OFF,MFT_STRING,MFS_ENABLED
-        MENUITEM "Perm\tCtrl+P",                ID_STIMULATION_PERM,MFT_STRING | MFT_MENUBREAK,MFS_ENABLED
-        MENUITEM "&X On\tCtrl+X",               ID_STIMULATION_X_ON,MFT_STRING,MFS_ENABLED
-        MENUITEM "&x off\tCtrl+x",              ID_STIMULATION_X_OFF,MFT_STRING,MFS_ENABLED
-        MENUITEM "RR_500\tCtrl+500",            ID_RR_500,MFT_STRING,MFS_ENABLED
-        MENUITEM "RR_666",                      ID_RR_666,MFT_STRING,MFS_ENABLED
-        MENUITEM "RR_750",                      ID_RR_750,MFT_STRING,MFS_ENABLED
-        MENUITEM "RR intervall r=1000 1Hz",     ID_RR_1000,MFT_STRING,MFS_ENABLED
-        MENUITEM "RR_1333",                     ID_RR_1333,MFT_STRING,MFS_ENABLED
-        MENUITEM "RR intervall r=1500ms",       ID_RR_1500,MFT_STRING,MFS_ENABLED
-        MENUITEM "RR intervall r=32 sec",       ID_RR_32000,MFT_STRING,MFS_ENABLED
-        MENUITEM "# Pulses per Stim N=160",     ID_STIMULATION_N160,MFT_STRING,MFS_ENABLED
-        MENUITEM "# Pulses per Stim N=1",       ID_STIMULATION_N1,MFT_STRING,MFS_ENABLED
-        MENUITEM "# Pulses per Stim N=5",       ID_STIMULATION_N5,MFT_STRING,MFS_ENABLED
-        MENUITEM "Pulse Width W=1ms",           ID_STIMULATION_W1,MFT_STRING,MFS_ENABLED
+        MENUITEM "On\tCtrl+S",                  ID_STIMULATION_ON
+        MENUITEM "Off\tCtrl+s",                 ID_STIMULATION_OFF
+        MENUITEM "Perm\tCtrl+P",                ID_STIMULATION_PERM, MENUBREAK
+        MENUITEM "&X On\tCtrl+X",               ID_STIMULATION_X_ON
+        MENUITEM "&x off\tCtrl+x",              ID_STIMULATION_X_OFF
+        MENUITEM "RR_500\tCtrl+500",            ID_RR_500
+        MENUITEM "RR_666",                      ID_RR_666
+        MENUITEM "RR_750",                      ID_RR_750
+        MENUITEM "RR intervall r=1000 1Hz",     ID_RR_1000
+        MENUITEM "RR_1333",                     ID_RR_1333
+        MENUITEM "RR intervall r=1500ms",       ID_RR_1500
+        MENUITEM "RR intervall r=32 sec",       ID_RR_32000
+        MENUITEM "# Pulses per Stim N=160",     ID_STIMULATION_N160
+        MENUITEM "# Pulses per Stim N=1",       ID_STIMULATION_N1
+        MENUITEM "# Pulses per Stim N=5",       ID_STIMULATION_N5
+        MENUITEM "Pulse Width W=1ms",           ID_STIMULATION_W1
     END
-    POPUP "Light",                          65535,MFT_STRING,MFS_ENABLED
+    POPUP "Light"
     BEGIN
-        MENUITEM "On\tCtrl+U",                  ID_LIGHT_ON,MFT_STRING,MFS_ENABLED
-        MENUITEM "flash\tCtrl+F",               ID_LIGHT_FLASH,MFT_STRING | MFT_RIGHTORDER,MFS_ENABLED
-        MENUITEM "Off\tCtrl+u",                 ID_LIGHT_OFF,MFT_STRING | MFT_RIGHTORDER,MFS_ENABLED
+        MENUITEM "BK Light ON\tCtrl+B",         ID_LIGHT_BKON
+        MENUITEM "UV On\tCtrl+U",               ID_LIGHT_ON
+        MENUITEM "UV flash\tCtrl+F",            ID_LIGHT_FLASH
+        MENUITEM "UV Off\tCtrl+u",              ID_LIGHT_OFF
     END
-    POPUP "Ext.Trigger",                    65535,MFT_STRING,MFS_ENABLED
+    POPUP "Ext.Trigger"
     BEGIN
-        MENUITEM "On\tCtrl+T",                  ID_TRIGGER_ON,MFT_STRING,MFS_ENABLED
-        MENUITEM "Off\tCtrl+t",                 ID_TRIGGER_OFF,MFT_STRING,MFS_ENABLED
+        MENUITEM "On\tCtrl+T",                  ID_TRIGGER_ON
+        MENUITEM "Off\tCtrl+t",                 ID_TRIGGER_OFF
     END
-    MENUITEM MFT_SEPARATOR
+    MENUITEM SEPARATOR
 END
 
 
@@ -252,9 +255,9 @@ FONT 12, "Microsoft Sans Serif", 400, 0, 0x0
 BEGIN
     DEFPUSHBUTTON   "OK",IDOK,120,3,60,18
     PUSHBUTTON      "Cancel",IDCANCEL,190,4,60,18
-    PUSHBUTTON      "2023",IDC_BUTTON_LAST,10,28,24,18
-    PUSHBUTTON      "2024",IDC_BUTTON_THIS,10,48,24,18
-    PUSHBUTTON      "2025",IDC_BUTTON_NEXT,10,67,24,18,WS_GROUP
+    PUSHBUTTON      "2021",IDC_BUTTON2019,10,28,24,18
+    PUSHBUTTON      "2022",IDC_BUTTON2020,10,48,24,18
+    PUSHBUTTON      "2023",IDC_BUTTON2021,10,67,24,18
     PUSHBUTTON      "1",IDC_BUTTON_m1,43,28,24,18
     PUSHBUTTON      "2",IDC_BUTTON_m2,68,28,24,18
     PUSHBUTTON      "3",IDC_BUTTON_m3,93,28,24,18
@@ -293,7 +296,7 @@ BEGIN
     PUSHBUTTON      "l",IDC_BUTTON_L,284,67,24,18
     PUSHBUTTON      "m",IDC_BUTTON_M,309,67,24,18
     PUSHBUTTON      "n",IDC_BUTTON_N,334,67,24,18
-    PUSHBUTTON      "x",IDC_BUTTON_X,359,67,24,18
+    PUSHBUTTON      "o",IDC_BUTTON_O,359,67,24,18
     CTEXT           "YYYYMMDDb",IDC_MEASUREMENT,8,7,60,12,SS_NOTIFY | WS_BORDER
 END
 
@@ -508,7 +511,7 @@ BEGIN
     AFX_IDS_PREVIEW_CLOSE   "Close print preview mode\nCancel Preview"
 END
 
-#endif    // Englisch (USA) resources
+#endif    // English (United States) resources
 /////////////////////////////////////////////////////////////////////////////
 
 

@@ -68,6 +68,9 @@ BEGIN_MESSAGE_MAP(CDemoApp, CWinApp)
 	ON_COMMAND(ID_USE_NEW_MED,		OnNewMethod)
 	ON_COMMAND(ID_VIEW_POLE,		OnDspPole)
 	ON_COMMAND(ID_VIEW_NO_TRAP,		OnMouseTrap)
+	ON_COMMAND(ID_ARMSIZE,			OnArmSize)
+	ON_COMMAND(ID_LIGHT_BKON,		OnBKLight)
+	ON_COMMAND(ID_CAMERA_E5KP,		OnEXPA)
 END_MESSAGE_MAP()
 
 
@@ -211,44 +214,49 @@ BOOL CDemoApp::InitInstance()
 	
 	pMainFrame->importParameters();
 
-
-
+#ifndef MY_NO_pylon
 	if (pMainFrame->bSimulate)
 		pMainFrame->checkFrameInterval = 30;
-
-
-#ifndef MY_NO_DB
-	if (pMainFrame->parameters.UseDb()) {
-		pMainFrame->SetWindowText(L"Initialize Database");
-		//pMainFrame->Db.connect();
-		//pMainFrame->Db.myTest();
-		//pMainFrame->Db.getPersons();
-	}
+#else
+	pMainFrame->checkFrameInterval = 57;
 #endif
+	//
+	pMainFrame->SetWindowText(L"Initialize Database");
+	
+	if (pMainFrame->parameters.UseDb()) {
+#ifdef USE_DB
+		pMainFrame->Db.connect();
+		pMainFrame->Db.myTest();
+		pMainFrame->Db.getPersons();
+#endif
+	}
 
 	//
 	//connect to camera	
 	//
-
-	pMainFrame->checkFrameInterval = 57;
-	
-	pMainFrame->SetWindowText(L"Initialize Camera");
-
-	if (!pMainFrame->InitCamera()){
+	pMainFrame->SetWindowText(L"Initialize Camera"); 
+	if (!pMainFrame->InitCamera())
+	{
 		MessageBox(NULL, L"Camera Initialization error!", L"Failed to Initialize the Camera", 1 | 16); // MB_ICONERROR = 16
+		//delete pMainFrame;
 		return FALSE;
 	}
-	// initialize Stimulation board.
-	// Important: the Camera should be running so we can check the UV Illumination
 
-#ifndef MY_NO_USB
-	pMainFrame->SetWindowText(L"Initialize Stimulation Board");	
-	if (!pMainFrame->InitStimulationBoard()) {
+	//
+	// initialize Stimulation board.
+    // Important: the Camera should be running so we can check the UV Illumination
+	//
+	pMainFrame->SetWindowText(L"Initialize Stimulation Board");
+
+	
+	if (! pMainFrame->InitStimulationBoard()) {
 		return MessageBox(0, L"Failed to Initialize Stimulation Board", L"Abort Execution", MB_OK);
 		pMainFrame->OnClose();
+		// never explicitly call 'delete' on a CFrameWnd, use DestroyWindow instead
+		//delete(pMainFrame);
+		//DestroyWindow(pMainFrame);
 		return FALSE;
 	}
-#endif
 
 	pMainFrame->SetWindowText(L"Initialize Buffer and Plots");
 	pMainFrame->InitBuffer();   //initialize Buffer after Camera since buffer size depends on fps
@@ -269,7 +277,7 @@ BOOL CDemoApp::InitInstance()
 	pMainFrame->StartMeasurement();
 	//
 	pMainFrame->canSize = TRUE;
-	//
+
 	return TRUE;
 }
 
@@ -333,60 +341,58 @@ void CDemoApp::OnAppUvOn()
 
 void CDemoApp::OnAppUvOff()
 {
-	pMainFrame->StimulationBoard_WR("u");	
+	//pMainFrame->stimulationBoard.setUV(FALSE);
+	pMainFrame->StimulationBoard_WR("u");
+	
 }
 
 void CDemoApp::OnAppXoff()
 {
-	pMainFrame->StimulationBoard_WR("x");	
 	//pMainFrame->stimulationBoard.setUV(FALSE);
-	//pMainFrame->stimulationBoard.write("x\0", 2);
+	pMainFrame->stimulationBoard.write("x\0", 2);
 }
 
 void CDemoApp::OnAppXon()
 {
-	pMainFrame->StimulationBoard_WR("X");	
 	//pMainFrame->stimulationBoard.setUV(FALSE);
-	//pMainFrame->stimulationBoard.write("X\0", 2);
+	pMainFrame->stimulationBoard.write("X\0", 2);
 }
 
 
 void CDemoApp::OnAppUvFlash()
 {
-	pMainFrame->StimulationBoard_WR("F");	
-	//pMainFrame->stimulationBoard.write("F\0", 2);
+	//pMainFrame->stimulationBoard.setUV(TRUE, TRUE);
+	pMainFrame->stimulationBoard.write("F\0", 2);
 }
 
 void CDemoApp::OnAppStimOn()
 {
-	pMainFrame->StimulationBoard_WR("S");	
-	//pMainFrame->stimulationBoard.write("S\0", 2);
+	pMainFrame->stimulationBoard.write("S\0", 2);
+	//CWnd* wnd = GetMessageBar();//get pointer to status bar
+	//wnd - &gt;
+	//SetWindowText("Running...");
 }
 
 void CDemoApp::OnAppStimOff()
 {
-	pMainFrame->StimulationBoard_WR("s");	
-	//pMainFrame->stimulationBoard.write("s\0", 2);
+	pMainFrame->stimulationBoard.write("s\0", 2);
 }
 
 void CDemoApp::OnAppStimPerm()
 {
-	pMainFrame->StimulationBoard_WR("P");	
-	//pMainFrame->stimulationBoard.write("P\0", 2);
+	pMainFrame->stimulationBoard.write("P\0", 2);
 }
 
 void CDemoApp::OnAppTrigOn()
 {
 	//pMainFrame->stimulationBoard.setTrigger(TRUE, FALSE);
-	pMainFrame->StimulationBoard_WR("T");	
-	//pMainFrame->stimulationBoard.write("T\0", 2);
+	pMainFrame->stimulationBoard.write("T\0", 2);
 }
 
 void CDemoApp::OnAppTrigOff()
 {
 	//pMainFrame->stimulationBoard.setTrigger(FALSE, FALSE);
-	pMainFrame->StimulationBoard_WR("T");	
-	//pMainFrame->stimulationBoard.write("t\0", 2);
+	pMainFrame->stimulationBoard.write("t\0", 2);
 }
 
 void CDemoApp::OnAppRR500()
@@ -551,5 +557,27 @@ void CDemoApp::OnMouseTrap()
 		pMain->myMouseTrapToggle();
 	}
 }
-/////////////////////////////////////////////////////////////////////////////
-// CDemoApp commands
+void CDemoApp::OnArmSize()
+{
+	CMainFrame *pMain = dynamic_cast<CMainFrame *>(theApp.m_pMainWnd);
+	if (pMain != NULL)
+	{
+		pMain->myMeasureArmToggle();
+	}
+}
+void CDemoApp::OnBKLight()
+{
+	CMainFrame *pMain = dynamic_cast<CMainFrame *>(theApp.m_pMainWnd);
+	if (pMain != NULL)
+	{
+		pMain->myBKLightToggle();
+	}
+}
+void CDemoApp::OnEXPA()
+{
+	CMainFrame *pMain = dynamic_cast<CMainFrame *>(theApp.m_pMainWnd);
+	if (pMain != NULL)
+	{
+		pMain->myAddEXPOSURE(5000);
+	}
+}

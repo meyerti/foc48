@@ -21,15 +21,14 @@ class myPlot;
 #include "USBstimulationBoard.h"
 
 // Following line is used for computer that has no pylon installed, to use a memory recorded file.
-
-#define MY_NO_USB
-#define MY_NO_DB
+//#define MY_NO_pylon
 
 // Following line is for memory recorded files.
 //#define USE_MY_MEM_FILE	1
 
 #include "contractionDB.h"
 
+#ifndef MY_NO_pylon
 
 #include <pylon\PylonIncludes.h>
 //#include <pylon\AviCompressionOptions.h>
@@ -41,7 +40,11 @@ using namespace Pylon;
 using namespace Basler_UsbCameraParams;
 using namespace Basler_UsbStreamParams;
 
+#define	MY_MAX_RESERVED_STACK	5000
 
+#else
+
+#endif // MY_NO_pylon
 
 // ---------------------------------------------------------------------------
 //
@@ -59,25 +62,24 @@ VOID CALLBACK myCheckFrame		(HWND hwnd, UINT message, unsigned long long idTimer
 VOID CALLBACK myStartMeasurement(HWND hwnd, UINT message, unsigned long long idTimer, DWORD dwTime);
 VOID CALLBACK myStopMeasurement	(HWND hwnd, UINT message, unsigned long long idTimer, DWORD dwTime);
 VOID CALLBACK myUpdateScreen	(HWND hwnd, UINT message, unsigned long long idTimer, DWORD dwTime);
-VOID CALLBACK mySwitchScreen    (HWND hwnd, UINT message, unsigned long long idTimer, DWORD dwTime);
 
 #define	MY_SHOW_OBJ_KASK	0x00000001
 #define	MY_CAL_MASK			0x00000010		// re-calculate
+#define	MY_REENTER_CAL_ON	0x00000020	// if this is set, always recalculate when restart
+#define	MY_AUTO_CAL_ON		0x00000040	// if set, will auto-re-calcualte when interval is 0
 #define	MY_NEW_METHOD_MASK	0x00000100
 #define	MY_NEW_METHOD_DOING	0x00000200		// if it is really using
+#define	MY_NEW_METHOD_PEND	0x00000400		// when this is set, we still use old method to calculate
 #define	MY_DSP_POLE_ENABLE	0x00001000		// when ENABLE is toggled, set OK to off
 #define MY_DSP_POLE_OK		0x00002000
 #define	MY_DSP_POLE			(MY_DSP_POLE_ENABLE|MY_DSP_POLE_OK)
 #define	MY_MOUSE_TRAP_EX	0x00010000
-
-//extern CDemoApp theApp;
-
-
-VOID CALLBACK myCheckFrame(HWND hwnd, UINT message, UINT idTimer, DWORD dwTime);
-VOID CALLBACK myStartMeasurement(HWND hwnd, UINT message, UINT idTimer, DWORD dwTime);
-VOID CALLBACK myStopMeasurement(HWND hwnd, UINT message, UINT idTimer, DWORD dwTime);
-VOID CALLBACK myUpdateScreen(HWND hwnd, UINT message, UINT idTimer, DWORD dwTime);
-
+#define	MY_ENABLE_ARM_SIZE	0x00100000	// this will trigger arm size,
+#define MY_DSP_ARM_SIZE_OK	0x00200000
+#define MY_GRAB_SAVING		0x00400000	// this only save the current grab state, and recover after shift back
+#define	MY_END_ARM_SIZE		0x00800000	// this will measure arm size at each end of the measurement
+#define	MY_ENABLE_BK_LIGHT	0x01000000	// this will shift light from UV to Yellow
+#define	MY_DISABLE_ARM_AUTO	0x02000000	// this will not let toggle to set MY_ENABLE_ARM_SIZE, use this to do exper mode, to disconnect the light and measurement
 
 class CMainFrame : public CFrameWnd
 {
@@ -98,6 +100,7 @@ public:
 	virtual bool InitDb();
 	void OnClose();
 	
+	//-------------------------new adding----------------------------
 	int nSSB_0[8];
 	int mskEHM = 0;
 	int nWellXY[48][2]; // XL,YL
@@ -114,10 +117,14 @@ public:
 	virtual void __fastcall myCal_0(void);
 	virtual void __fastcall myCal_1(void);
 	virtual int __fastcall myToggle_Ex(int &mskVal, const unsigned int nID, const int nMSK);
+	virtual int __fastcall myToggleSet_Ex(int &mskVal, const unsigned int nID, const int nMSK, const bool bSet);
 	virtual int __fastcall myViewTagToggle(void);
 	virtual int __fastcall myNewMethodToggle(void);
 	virtual int __fastcall myDspPoleToggle(void);
 	virtual int __fastcall myMouseTrapToggle(void);
+	virtual int __fastcall myBKLightToggle(void);
+	virtual int __fastcall myAddEXPOSURE(const double dTime);
+	virtual int __fastcall myMeasureArmToggle(void);
 	virtual void __fastcall myDrawTag(HDC hdc, int nLeftX, int nTopY, int nXX, int nYY, int nW, int nH);
 	virtual void __fastcall myNewMethodPreCheck(void);
 	virtual void __fastcall myNewMethodDSPCheck(void);
@@ -128,6 +135,17 @@ public:
 	virtual bool resetBuffer();
 
 	virtual ULONG GetGestureStatus(CPoint ptTouch);
+	int nMed2_ImageCount = 0;
+	int nPreCal_ImageCount = 0;			// similar to imageStackNum, will increase, but will be reset after restart
+	int nStableDelay;
+	int nSkipCount = 0;
+	int nCheckFrameIn = 0;
+	int nEXP_Save;
+	unsigned short unGrabVal[32];
+	int nGrabCount = 32;
+	int nGrabState;
+
+	//---------------------end new adding----------------------------
 
 	//void getVideoData();
 	void AddData();
@@ -159,25 +177,23 @@ public:
 	int checkFrameInterval = 3;     //Data   Analysis in ms
 	static const int updateScreenInterval = 500;   //Update Screen in  ms
 
-	static const int switchScreenInterval = 10000;   //Update Screen in  ms
-
 	int  iMeasurement  = 1;
 	int  nMeasurement  = 1;
 	bool bMeasuring    = false;
 	bool bGrabbing     = false;
+
 	//
-	bool bFlashTrigger = false;
-	bool bExternalTrigger = false;
+	bool bFlashTrigger = false;	 // this is a state value, indicating if the camera could be set to trigger flash mode if xml uses this mode.
+	bool bExternalTrigger = false; // this value currently no use.
 	bool bToDb = false;
-	bool bStimulate = false;
+	bool bStimulate = false;		// this value seems not used yet
 	int  rrVal    = 0;	// rr is too simple that will conflict with others
 
-	static const int checkFrameTimer       = 701;
-	static const int updateScreenTimer     = 702;
-	static const int switchScreenTimer     = 703;
-	static const int measurementStartTimer = 704;
-	static const int measurementStopTimer  = 705;
-	static const int ID_WAITDLG            = 706;
+	static const int checkFrameTimer = 701;
+	static const int updateScreenTimer = 702;
+	static const int measurementStartTimer = 703;
+	static const int measurementStopTimer = 704;
+	static const int ID_WAITDLG = 705;
 
 
 	//class CProgressCtrl pWaitBar;
@@ -191,7 +207,7 @@ public:
 	
 	void updateScreen();
 	void analyzeFrame();
-	void analyzeFrameSimulate();
+	//void analyzeFrameSimulate();
 	
 	void importParameters();
 
@@ -296,7 +312,7 @@ public:
 	//aaa m_ptrGrabResult;
 	Pylon::CGrabResultPtr m_ptrGrabResult;
 
-	Pylon::CGrabResultPtr m_imageStack[5000];
+	Pylon::CGrabResultPtr m_imageStack[MY_MAX_RESERVED_STACK];
 	Pylon::CDeviceInfo m_info;
 	//
 	Pylon::CPylonImage m_image;
@@ -309,7 +325,9 @@ public:
 	bool addFrameBuffer(const unsigned char *pBuf);
 #endif
 	
+#ifdef USE_DB
 	contractionDB Db;
+#endif
 
 	double xGrid_mm =18.0;
 	double pix2mm   =0.0;
@@ -328,7 +346,7 @@ public:
 	bool bAutoSave  = false;
 	bool bAutoClose = false;
 	bool bUvFlash   = false;
-	//bool bStimulate = false;
+
 	bool bColorByTwitch;
 	bool bColorByBase;
 	double pixel_per_mm;
@@ -342,7 +360,6 @@ public:
 
 	CString meaName;
 	CString expName;
-	CString expYear;
 	CString filePath, rootName;
 
 	bool bFilePathSet = false;

@@ -7,15 +7,11 @@ bool dirExists(const wchar_t* dir);
 bool fileExists(const wchar_t* str);
 
 #define myDateStamp()	(CTime::GetCurrentTime().Format(_T("%Y%m%d")))
-
-
 //static CString myDateStamp()
 //{
 //	return CTime::GetCurrentTime().Format(_T("%Y%m%d"));
 //}
-
 #define myTimeStamp()	(CTime::GetCurrentTime().Format(_T("%H:%M:%S")))
-
 //static CString myTimeStamp()
 //{
 //	return CTime::GetCurrentTime().Format(_T("%H:%M:%S"));

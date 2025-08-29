@@ -96,7 +96,7 @@ public:
 	virtual int __fastcall mySetFileName(const char *FN);
 	void *pfHandle;
 
-	virtual bool __fastcall myGetBlock(const int nIndex);
+	virtual bool __fastcall myGetBlock(const int nIndex, const int nType = 1);
 	virtual unsigned char * __fastcall myGray2RGB(const unsigned char *pBuf);
 	virtual HBITMAP __fastcall myGetBMP(void);
 	virtual int __fastcall GetHeight(void);
@@ -113,6 +113,7 @@ public:
 	MY_BITMAP sBMP;
 
 protected:
+	virtual bool __fastcall myGetBlock_ex(const int nIndex);
 	virtual int __fastcall mySetFileName_ex(const char *FN);
 	virtual void __fastcall myStart0(void);
 	virtual void __fastcall myStop0(void);
@@ -134,7 +135,12 @@ private:
 	unsigned char * pFrameBuf;
 	unsigned char **pLineBuf;
 	unsigned char **pLineBufBMP;
-	
+
+	char *cType;
+	int  *nIndex2Type;
+	int  nS_T1, nS_T2;			// indicate start of two type, 0 ~ (count-1), if <0 no this type
+	int  nCount_T1, nCount_T2;  // count of each type
+	int  nIndex_T1, nIndex_T2;  // next reading, this can be skip
 };
 #endif //MY_USING_MEMFR
 

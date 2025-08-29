@@ -2,7 +2,6 @@
 #include "myEHM_FIT_M_01.h"
 //---------------------------------------------------------------------------
 #define MY_NO_FFT			 // used by myFIT_FUN_C2.hpp
-
 //#include "D:\MyDocuments\Visual Studio 2013\Projects\EHM48\DLL\myEHMDLL\myFIT_FUN_C2.h"	//#include <math.h> #include <stdio.h> #include <stdlib.h>
 #include "myFIT_FUN_C2.h"	//#include <math.h> #include <stdio.h> #include <stdlib.h>
 //---------------------------------------------------------------------------
@@ -331,7 +330,7 @@ inline double myCut2D_tt(unsigned char *pOut2D, const int nJumpOut, const unsign
 	return dm;
 }
 
-inline void myGetS1S2(const int nP, int &s1, int &s2, const int nL = 11, const int n2 = 60)
+inline void myGetS1S2(const int nP, int &s1, int &s2, const int nL = 11, const int n2 = MY_SAMLL_IMG_Y)
 {
 	s1 = nP - nL; if (s1 < 0) s1 = 0;
 	s2 = nP + nL; if (s2 >= n2) s2 = n2 - 1;
@@ -641,7 +640,9 @@ void __fastcall myGrid2D_XY(double *pX, double *pY, const int nX, const int nY)
 //---------------------------------------------------------------------------
 myEHM_FIT::myEHM_FIT(const int nThreadNumber)
 {
-	nStartEnable = 0; nThreadRunning = 0; llFrameLastT = 0; sOBJ_LastT = NULL; bLoad_OK = false;
+	nStartEnable = 0; nThreadRunning = 0; llFrameLastT = 0; sOBJ_LastT = NULL; bLoad_OK = false; bCal_OK = false;
+	pnAddedImg = NULL; pcAVGImg = NULL; pArmData = NULL; nArmCalDoneCount = 0; nArmCalCount = 0; nAVGCount = 0; nAddedCount = 0;
+
 #ifdef	MY_USING_INTERNAL_ALLOC
 	pLineIn = new double[MY_SAMLL_IMG_X * 96];
 	pANAIn = new double[96 * 12];
@@ -675,7 +676,7 @@ myEHM_FIT::myEHM_FIT(const int nThreadNumber)
 
 }
 myEHM_FIT::~myEHM_FIT(){
-
+	myFreeRingMEM(true);
 	while (tt != NULL)
 	{
 		tt->SetUserCancel(1);
@@ -687,6 +688,21 @@ myEHM_FIT::~myEHM_FIT(){
 	myDel_ex(pLineIn);
 	myCloseMEMFile();
 }
+// when false, will not free pArmData
+void __fastcall myEHM_FIT::myFreeRingMEM(const bool bAll)
+{	//bAll = false
+	if (pnAddedImg != NULL){
+		delete[] pnAddedImg; pnAddedImg = NULL;
+	}
+	if (pcAVGImg != NULL){
+		delete[] pcAVGImg; pcAVGImg = NULL;
+	}
+	if (bAll){
+		if (pArmData != NULL){
+			delete[] pArmData; pArmData = NULL;
+		}
+	}
+}
 int __fastcall myEHM_FIT::myRunningThread(void)
 {
 	int n = 0;
@@ -696,6 +712,27 @@ int __fastcall myEHM_FIT::myRunningThread(void)
 	}
 	return n;
 }
+bool __fastcall myEHM_FIT::mySetAVG(const int nAVG, const int nCount)
+{
+	if (nAVG > 0 && nAVG < 300 && nCount>0 && nCount < 300)
+	{
+		bCal_OK = false;
+		nAVGCount = nAVG;
+		nAddedCount = 0;
+		nArmCalDoneCount = 0;
+		if (nCount != nArmCalCount){
+			myFreeRingMEM(true);
+			nArmCalCount = nCount;
+			// get new memory
+			pArmData = new double[nArmCalCount * 48 * 2];
+		}
+		else{
+			myFreeRingMEM();
+		}
+		return true;
+	}
+	return false;
+}
 //---------------------------------------------------------------------------
 
 #ifdef MY_USING_FUNCTION
@@ -704,9 +741,13 @@ extern "C" __declspec(dllexport)
 int mySTEP1_48e(const unsigned char *pImg, const int n1, const int n2, const int *nSSB, int *pnXXYY_MEM, double *fitP12_MEM, double *val4_MEM = NULL);
 extern "C" __declspec(dllexport)
 int __fastcall mySTEP1_48(const unsigned char *pImg, const int n1, const int n2, const int *nSSB, int *pnXXYY_MEM, double *fitP12_MEM);
+extern "C" __declspec(dllexport)
+int __fastcall mySTEP2_48(const unsigned char *pImg, const int n1, const int n2, const int *nXXYY, const double *val4_MEM, double *pdOut, const int nCount = 48);
 #else
 typedef int(*_mySTEP1_48e)(const unsigned char *pImg, const int n1, const int n2, const int *nSSB, int *pnXXYY_MEM, double *fitP12_MEM, double *val4_MEM);
 typedef int(*_mySTEP1_48)(const unsigned char *pImg, const int n1, const int n2, const int *nSSB, int *pnXXYY_MEM, double *fitP12_MEM);
+typedef int(*_mySTEP2_48)(const unsigned char *pImg, const int n1, const int n2, const int *nXXYY, const double *val4_MEM, double *pdOut, const int nCount);
+
 typedef int(*DLL_myTest)(const unsigned short *pIn, const int m, const int n, const int z, unsigned short *pOut);
 #endif // MY_USING_DLL
 
@@ -714,9 +755,9 @@ HMODULE __fastcall myLoadLibrary(void)
 {
 	HMODULE hDLL0 = LoadLibraryA("my48WellFF_vF.dll");
 	if (hDLL0 == NULL) {
-		hDLL0 = LoadLibraryA("C:\\labhub\\my48WellFF_vF.dll");
+		hDLL0 = LoadLibraryA("C:\\my48WellFF_vF.dll");
 		if (hDLL0 == NULL) {
-			hDLL0 = LoadLibraryA("C:\\labhub\\import\\my48WellFF_vF.dll");
+			hDLL0 = LoadLibraryA("C:\\labhub\\my48WellFF_vF.dll");
 			if (hDLL0 == NULL) {
 				hDLL0 = LoadLibraryA("D:\\MyDocuments\\Visual Studio 2013\\Projects\\EHM48\\DLL\\x64\\Release\\my48WellFF_vF.dll");
 			}
@@ -772,7 +813,8 @@ void __fastcall myEHM_FIT::myINIT_48(const unsigned char *pImg, const int n1, co
 				if (i != 17)break;
 			}
 			_mySTEP1_48e mySTEP1_48e = (_mySTEP1_48e)GetProcAddress(hDLL0, "mySTEP1_48e");
-			if (mySTEP1_48e == NULL) { break; }
+			_mySTEP2_48 mySTEP2_48 = (_mySTEP2_48)GetProcAddress(hDLL0, "mySTEP2_48");
+			if (mySTEP1_48e == NULL || mySTEP2_48 == NULL) { break; }
 			else {															//                                  0      1        2        3     4 5             6 7
 				int nCount = mySTEP1_48e(pImg, n1, n2, nSSB, (int*)nXXYY, (double*)preFit, (double*)preVal); //XXYY are pore_X_Left, X_Right, Y_Left, Y_Right, XY_corner_Left, right.
 				nDLL += 10;
@@ -812,7 +854,139 @@ void __fastcall myEHM_FIT::myINIT_48(const unsigned char *pImg, const int n1, co
 	else bLoad_OK = false;
 #endif // MY_USING_DLL
 }
+void __fastcall myEHM_FIT::myCalRingPara(const unsigned char *pImg, const int n1, const int n2)
+{
+	int nDLL = 0; 
+	while (bLoad_OK)
+	{		
+		if (nImageSize[0] != n1 || nImageSize[1] != n2){ break; } // fluoresent image size is different, needs re-calculate, so we quit.
 
+#ifdef MY_USING_FUNCTION
+		for (int i = 0; i < 48; i++)
+			RingParameter[i][0] = 0;
+		int nRes = mySTEP2_48(pImg, n1, n2, (int*)nXXYY, (double*)preVal, (double *)RingParameter, 48);
+		nDLL += 10;
+#else
+		HMODULE hDLL0 = myLoadLibrary();
+		if (hDLL0 == NULL) { break; }
+		while (1) {
+			DLL_myTest myTest = (DLL_myTest)GetProcAddress(hDLL0, "myTest");
+			if (myTest == NULL) { break; }
+			else {
+				int i = myTest(NULL, 3, 14, 0, NULL);
+				if (i != 17)break;
+			}
+			_mySTEP1_48e mySTEP1_48e = (_mySTEP1_48e)GetProcAddress(hDLL0, "mySTEP1_48e");
+			_mySTEP2_48 mySTEP2_48 = (_mySTEP2_48)GetProcAddress(hDLL0, "mySTEP2_48");
+			if (mySTEP1_48e == NULL || mySTEP2_48 == NULL) { break; }
+			else{//															//                                  0      1        2        3     4 5             6 7
+				//int nCount = mySTEP1_48e(pImg, n1, n2, nSSB, (int*)nXXYY, (double*)preFit, (double*)preVal); //XXYY are pore_X_Left, X_Right, Y_Left, Y_Right, XY_corner_Left, right.
+				for (int i = 0; i < 48; i++)
+					RingParameter[i][0] = 0;
+				int nRes;
+				try {
+					nRes = mySTEP2_48(pImg, n1, n2, (int*)nXXYY, (double*)preVal, (double*)RingParameter, 48);
+				}catch(...)
+				{
+					nRes = -1;
+				}
+				nDLL += 10;
+			}
+			break;
+		}
+		if (FreeLibrary(hDLL0) == 0) { break; }
+		else nDLL += 1;
+#endif
+		break;
+	}
+	if (nDLL >= 10){
+		bCal_OK = true;
+	}
+	else{
+		bCal_OK = false;
+	}
+}
+bool __fastcall myEHM_FIT::isCal_OK(void)
+{
+	return bCal_OK;
+}
+bool __fastcall myEHM_FIT::isAllCal_OK(void)
+{
+	return (nArmCalDoneCount == nArmCalCount);
+}
+// add image, return is the count, when adding = AVG, calculate. After this, new adding will return 1;
+int __fastcall myEHM_FIT::myAddImg4Ring(const unsigned char *pImg, const int n1, const int n2)
+{
+	bCal_OK = false;
+	while (bLoad_OK && nArmCalDoneCount < nArmCalCount)
+	{
+		//if (nImageSize[0] != n1 || nImageSize[1] != n2){ break; } // fluoresent image size is different, needs re-calculate, so we quit.
+
+		int nSize = nImageSize[0] * nImageSize[1] * nImageSize[2];
+		if (pnAddedImg == NULL) // we need new mem
+		{			
+			if (nSize > 0){
+				pnAddedImg = new unsigned int[nSize];
+			}
+			if (pnAddedImg == NULL)
+			{
+				nAddedCount = 0;   // still no new mem, clear added count
+				break;
+			}
+			nAddedCount = nAVGCount; // this will trigger the setting of the data
+		}
+		int nSizeAdd = n1 * n2;
+		if (nSizeAdd > nSize)nSizeAdd = nSize;
+		if (nAVGCount <= nAddedCount) // this happened when last frame added and called again, so we need to clear mem before the new adding
+		{
+			for (int i = 0; i < nSizeAdd; i++){
+				pnAddedImg[i] = pImg[i];
+			}
+			nAddedCount = 1;
+		}
+		else // if (nAddedCount < nAVGCount)	// add
+		{
+			for (int i = 0; i < nSizeAdd; i++){
+				pnAddedImg[i] += pImg[i];
+			}
+			nAddedCount++;
+		}
+		if (nAVGCount <= nAddedCount)
+		{
+			if (pcAVGImg == NULL && nSize > 0)
+			{	// get unsigned char mem
+				pcAVGImg = new unsigned char[nSize];
+			}
+			if (pcAVGImg != NULL) // cal avg
+			{
+				//double dFF= 1.0/
+				for (int i = 0; i < nSizeAdd; i++)
+				{
+					pcAVGImg[i] = (pnAddedImg[i] / nAVGCount);
+				}	
+				myCalRingPara(pcAVGImg, n1, n2); // cal ring
+				if (nArmCalCount>0 && pArmData != NULL)	// copy data out for future to save
+				{
+					double *pdOut = pArmData + (48 * 2 * nArmCalDoneCount);
+					for (int i = 0; i < 48; i++){
+						if (RingParameter[i][3]>0.99){
+							*pdOut++ = RingParameter[i][4];	// top arm width
+							*pdOut++ = RingParameter[i][5]; // lower arm width
+						}
+						else{
+							*pdOut++ = -1;	*pdOut++ = -1;
+						}
+					}
+					nArmCalDoneCount++;
+				}				
+				//delete[] pcAVGImg; // delete unsigned char mm
+				//pcAVGImg = NULL;
+			}			
+		}
+		break;
+	}
+	return nAddedCount;
+}
 bool __fastcall myEHM_FIT::myDllTestLoad()
 {
 #ifdef MY_USING_FUNCTION
@@ -830,7 +1004,8 @@ bool __fastcall myEHM_FIT::myDllTestLoad()
 				if (i != 17)break;
 			}
 			_mySTEP1_48e mySTEP1_48e = (_mySTEP1_48e)GetProcAddress(hDLL0, "mySTEP1_48e");
-			if (mySTEP1_48e == NULL){ break; }
+			_mySTEP2_48 mySTEP2_48 = (_mySTEP2_48)GetProcAddress(hDLL0, "mySTEP2_48");
+			if (mySTEP1_48e == NULL || mySTEP2_48 == NULL) { break; }
 			else{
 				nDLL++;
 			}
@@ -1150,8 +1325,8 @@ bool __fastcall myEHM_FIT::myCloseMEMFile(void)
 	}
 	return true;
 }
-bool __fastcall myEHM_FIT::myAddData(const int nIndex, const char *pBuf)
-{
+bool __fastcall myEHM_FIT::myAddData(const int nIndex, const char *pBuf, const int nType)
+{	// nType = 1
 	return mFF->mySetBlock(nIndex, pBuf);
 }
 void __fastcall myEHM_FIT::mySetUser(const int* p, const int nCount)

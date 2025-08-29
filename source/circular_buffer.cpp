@@ -110,7 +110,7 @@ double circular_buffer::kurtosis(void)
 	            N	            s
 	*/
 	double avg = AVG();
-	double dev = 0.0;
+	double dev = 1.0;
 	double sum4 = 0.0;
 	//
 	for (int i = 0; i < NVAL(); i++)

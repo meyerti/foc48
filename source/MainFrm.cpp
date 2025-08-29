@@ -1,6 +1,23 @@
+// MainFrm.cpp : implementation of the CMainFrame class
+//
+
+//#include "stdafx.h"
+//#include <afx.h>
+
+
+//#include <iostream>
+//#include <fstream>
+//#include <afxwin.h>         // MFC core and standard components
+//#include <afxext.h>         // MFC extensions
+//#include <afxdialogex.h>
+
 #include "MainFrm.h"
 #include "48well.h"		// //#include <afxext.h>         // MFC extensions
 #include "SaveDialogWn.h"
+//#include "SerialPort.h"
+
+// #include "comList.h"
+//#include "USBstimulationBoard.h"
 
 #include "myHelper.h"
 #include "DBG_print.h"
@@ -10,15 +27,15 @@
 
 #include "myEHM_FIT_M_01.h"
 
-
+//#include "mySerial.h"
+//#include "SerialClass.h"
+//#include "..\libXML\libXML\libXML.h"
+//#pragma comment(lib,"..\\libXML\\release\\libXMLw32.lib")
 
 #ifndef MY_NO_pylon
-
 using namespace GenApi;
 using namespace Basler_UsbCameraParams;
-
 #endif
-
 // Namespace for using cout.
 using namespace std;
 
@@ -78,9 +95,7 @@ public:
 };
 #else
 
-
 #include "my_ssAVI.h"
-
 myMEMFR	*mFF2 = NULL;
 
 #endif
@@ -117,9 +132,17 @@ CMainFrame::CMainFrame(CWinApp *p)
 {
 	pParent = p;
 	// TODO: add member initialization code here
+#ifndef MY_NO_pylon
 	m_camera = NULL;
 	h_RoiPreview = NULL;
 
+#else
+	if (mFF2 == NULL){
+		//mFF2 = new myMEMFR("H:\\Labhub\\MY_MEM_DATA.tmp"); 
+		//mFF2 = new myMEMFR("H:\\Test_Video\\MY_MEM_DATA.tmp");
+		mFF2 = new myMEMFR("C:\\labhub\\FIT_TEST\\MY_MEM_DATA.tmp");
+	}
+#endif
 	nWell = nRowCount*nColCount;
 	m_trace=NULL;
 	m_Plot=NULL;
@@ -131,16 +154,23 @@ CMainFrame::CMainFrame(CWinApp *p)
 }
 CMainFrame::~CMainFrame()
 {
+#ifndef MY_NO_pylon
 	if (m_camera != NULL) {
 		if (m_camera->IsGrabbing())
 			m_camera->StopGrabbing();
 	}
+	m_image.Release();
+	int j = imageStackNum > imageStackSize ? imageStackSize : imageStackNum;
+	for (int i = 0; i < j; i++)
+		m_imageStack[i].Release();
+#endif
 	delete[] m_trace;
 	delete[] m_Plot;
 	delete[] roiPixOffset;  //array of 96
 	delete[] roiXpos;   //array of roiPix
 	delete[] RowSumR;
 	//SetStimulationBoardStatus('b');
+#ifndef MY_NO_pylon
 	if (m_camera != NULL) {
 		if (m_camera->IsOpen())
 			m_camera->Close();
@@ -150,6 +180,12 @@ CMainFrame::~CMainFrame()
 		catch (...) {}
 	}
 	PylonTerminate();
+#else
+	if (mFF2 != NULL){
+		delete mFF2;
+		mFF2 = NULL;
+	}
+#endif
 	if (eFit != NULL) {
 		delete eFit;
 		eFit = NULL;
@@ -163,12 +199,14 @@ ULONG CMainFrame::GetGestureStatus(CPoint /*ptTouch*/) { return 0; }
 
 void CMainFrame::StartCamera()
 {
+#ifndef MY_NO_pylon
 	if (!m_camera->IsOpen())
 		m_camera->Open();
 	//
 	if (!m_camera->IsGrabbing())
 		m_camera->StartGrabbing();
 	//
+#endif
 	stimulationBoard.setUV(1, bUvFlash); 
 	bGrabbing = true;
 
@@ -224,7 +262,14 @@ bool __fastcall CMainFrame::mySetMEMData(const char *pBuf)
 #ifndef USE_MY_MEM_FILE
 	return true;
 #else
-	return eFit->myAddData(nFrameAddIndex++, pBuf);
+	char *p0 = (char *)pBuf; int nType;
+	if ((mskEHM & MY_ENABLE_BK_LIGHT) != 0){
+		nType = p0[0] = 2;
+	}
+	else{
+		nType = p0[0] = 1;
+	}
+	return eFit->myAddData(nFrameAddIndex++, pBuf, nType);
 #endif	//USE_MY_MEM_FILE
 }
 
@@ -272,7 +317,8 @@ void __fastcall CMainFrame::myCal_1(void)
 		nAdimX = mFF2->GetWidth();
 		nAdimY = mFF2->GetHeight();
 #endif
-		eFit->myINIT_48(pucA, nAdimX, nAdimY, nSSB_0);
+		if (pucA != NULL && nAdimX*nAdimY > 0)
+			eFit->myINIT_48(pucA, nAdimX, nAdimY, nSSB_0);
 	}
 }
 
@@ -295,7 +341,25 @@ int __fastcall CMainFrame::myToggle_Ex(int &mskVal, const unsigned int nID, cons
 	}
 	return (mskVal & nMSK); // return mask bit, if return != 0 means, we need OBJ
 }
-
+int __fastcall CMainFrame::myToggleSet_Ex(int &mskVal, const unsigned int nID, const int nMSK, const bool bSet)
+{
+	//#define MF_UNCHECKED        0x00000000L
+	//#define MF_CHECKED          0x00000008L
+	//#define MF_USECHECKBITMAPS  0x00000200L
+	CMenu *pMenu = GetMenu();
+	unsigned int unState = pMenu->GetMenuState(nID, MF_BYCOMMAND); //#define MF_BYCOMMAND        0x00000000L
+	if (unState != 0xFFFFFFFF){
+		if ((unState & MF_CHECKED) != 0 && !bSet) {
+			pMenu->CheckMenuItem(nID, MF_UNCHECKED | MF_BYCOMMAND);
+			mskVal &= ~nMSK;	// clear mask
+		}
+		else if ((unState & MF_CHECKED) == 0 && bSet) {
+			pMenu->CheckMenuItem(nID, MF_CHECKED | MF_BYCOMMAND);
+			mskVal |= nMSK;	// set mask
+		}
+	}
+	return (mskVal & nMSK); // return mask bit, if return != 0 means, we need OBJ
+}
 // in the ROI view, display the block from the image recognition
 int __fastcall CMainFrame::myViewTagToggle(void)
 {
@@ -320,6 +384,96 @@ int __fastcall CMainFrame::myDspPoleToggle(void)
 int __fastcall CMainFrame::myMouseTrapToggle(void)
 {
 	return myToggle_Ex(mskEHM, ID_VIEW_NO_TRAP, MY_MOUSE_TRAP_EX);
+}
+
+
+int __fastcall CMainFrame::myBKLightToggle(void)
+{	
+	int i = myToggle_Ex(mskEHM, ID_LIGHT_BKON, MY_ENABLE_BK_LIGHT);
+	if ((mskEHM & MY_ENABLE_BK_LIGHT) == 0)
+	{
+		stimulationBoard.write("U\0", 2);
+		stimulationBoard.write("l\0", 2);
+		
+		//if (bExternalTrigger) stimulationBoard.write("T\0", 2);
+		//else stimulationBoard.write("t\0", 2);
+		//stimulationBoard.write("s\0", 2);
+		//if (bGrabbing) stimulationBoard.setUV(1, bUvFlash); // recover uvstate
+		//else stimulationBoard.setUV(0);
+	}
+	else{ // set u t P
+		stimulationBoard.write("u\0", 2);
+		stimulationBoard.write("L\0", 2);
+		//stimulationBoard.setUV(0); // same as "u\0";
+		//stimulationBoard.write("t\0", 2); 
+		//stimulationBoard.write("P\0", 2);
+	}
+	return i;
+}
+
+int __fastcall CMainFrame::myAddEXPOSURE(const double dTime)
+{
+	double dExp;
+#ifndef MY_NO_pylon		// if need set camera exposure time
+	dExp = m_camera->ExposureTime();
+	dExp += dTime;
+	if (dExp < 10)dExp = 10;
+	m_camera->ExposureTime.SetValue(dExp);
+#else
+	dExp = 0;
+#endif
+	return dExp;
+}
+int __fastcall CMainFrame::myMeasureArmToggle(void)
+{
+	mskEHM &= ~MY_DSP_ARM_SIZE_OK;
+	nGrabState = 0;
+	for (int i = 0; i < nGrabCount; i++) {
+		unGrabVal[i] = 0;
+	}
+	int i = myToggle_Ex(mskEHM, ID_ARMSIZE, MY_ENABLE_ARM_SIZE);
+	if ((mskEHM & MY_ENABLE_ARM_SIZE) == 0)
+	{				
+		if (bDrawROIs)
+		{
+			OnLButtonDown(0, CPoint(0, 0));
+		}
+		bGrabbing = ((mskEHM & MY_GRAB_SAVING) != 0);
+		if ((mskEHM & MY_DISABLE_ARM_AUTO) == 0 && (mskEHM & MY_ENABLE_BK_LIGHT) != 0)
+			myBKLightToggle();
+#ifndef MY_NO_pylon
+		m_camera->ExposureTime.SetValue(parameters.ExposureTime());			// recover
+#endif
+		nSkipCount = parameters.get_Cal_Val(5); // 5 = nSkip_OFF
+	}
+	else
+	{				
+		if (!eFit->isINIT_OK())
+		{
+			myCal_1(); mskEHM &= ~MY_CAL_MASK; // here we cannot do myCal_0() to set mask and calculate in next frame. The next frame could be already in BK light. So, we calculate right now.
+		}
+		if (!bDrawROIs)
+		{
+			OnLButtonDown(0, CPoint(0,0));
+		}
+		// set u t P
+		if ((mskEHM & MY_DISABLE_ARM_AUTO) == 0 && (mskEHM & MY_ENABLE_BK_LIGHT) == 0)
+			myBKLightToggle();
+
+		if (bGrabbing)mskEHM |= MY_GRAB_SAVING;
+		else mskEHM &= ~MY_GRAB_SAVING;
+		if ((mskEHM & MY_GRAB_SAVING) == 0)
+			bGrabbing = true;
+#ifndef MY_NO_pylon		// if need set camera exposure time
+		double dExp = m_camera->ExposureTime();
+		double dT2 = parameters.ExposureTime2();
+		if (dT2 < 0)dT2 = parameters.ExposureTime();
+		m_camera->ExposureTime.SetValue(dT2);
+#endif
+		eFit->mySetAVG(parameters.get_Cal_Val(3), parameters.get_Cal_Val(2)); // average count, nCal_Arm_Count
+		nSkipCount = parameters.get_Cal_Val(4); // 4 = nSkip_ON
+	}
+	return i;
 }
 void CMainFrame::StopCamera() {
 	//
@@ -362,20 +516,21 @@ void __fastcall  CMainFrame::myPreSetMenu(const int mskEHM_in)
 
 void CMainFrame::StartMeasurement()
 {	
-	//
-	resetBuffer();   // remove this line will solve the HEAP error, Bao
-	//
-	iFrame = 0;
-	//stimulationBoard.setUV(1);	// no need, StartCamera() has setUV
-	//m_camera->AcquisitionMode.SetValue(AcquisitionMode_Continuous);
-	//m_camera->AcquisitionStart.Execute();
-	StartCamera(); 
-	// has -> stimulationBoard.setUV(1, bUvFlash); 
-	//
-	bMeasuring = true;
-	measurementStartTime = (double) clock() / CLOCKS_PER_SEC;
-	// Add 10 Second to stop time. Save will keep the last measurementDuration seconds and noise from start will be cut
-	SetTimer(measurementStopTimer, (int) (measurementDuration+1) * 1000, myStopMeasurement );
+	if (!bMeasuring){ // avoide re-Enter
+		//
+		resetBuffer();   // remove this line will solve the HEAP error, Bao
+		//
+		iFrame = 0; nPreCal_ImageCount = 0;
+		//stimulationBoard.setUV(1);	// no need, StartCamera() has setUV
+		//m_camera->AcquisitionMode.SetValue(AcquisitionMode_Continuous);
+		//m_camera->AcquisitionStart.Execute();
+		StartCamera(); // has -> stimulationBoard.setUV(1, bUvFlash); 
+		//
+		bMeasuring = true;
+		measurementStartTime = (double)clock() / CLOCKS_PER_SEC;
+		// Add 10 Second to stop time. Save will keep the last measurementDuration seconds and noise from start will be cut
+	}
+	SetTimer(measurementStopTimer, (int) (measurementDuration+1) * 1000, myStopMeasurement);
 }
 
 void CMainFrame::StopMeasurement()
@@ -386,15 +541,10 @@ void CMainFrame::StopMeasurement()
 	//
 	measurementStartTime = measurementStartTime + measurementInterval;
 	//
-#ifndef MY_NO_pylon
-	StopCamera();
-#endif
-	//
-	printf("ShutDown UV\n");
-	//setTimer
-#ifndef MY_NO_USB
-	stimulationBoard.setUV(0);
-#endif
+	StopCamera(); // has setUV(0)
+	//	m_camera->Close();
+	//printf("ShutDown UV\n");
+	//stimulationBoard.setUV(0);
 	//
 	//SetStimulationBoardStatus(L"b");
 	KillTimer(measurementStopTimer);
@@ -412,20 +562,31 @@ void CMainFrame::StopMeasurement()
 
 void CMainFrame::mySetTimer()
 {
-	SetTimer(checkFrameTimer,		checkFrameInterval,			 myCheckFrame);
-	SetTimer(updateScreenTimer,		(int)updateScreenInterval,	 myUpdateScreen);
-	SetTimer(switchScreenTimer,     (int)switchScreenInterval,   mySwitchScreen); 
-	
+	SetTimer(checkFrameTimer,		checkFrameInterval,					myCheckFrame);
+	SetTimer(updateScreenTimer,		(int)updateScreenInterval,			myUpdateScreen);
 	SetTimer(measurementStartTimer, (int)(measurementInterval * 1000),	myStartMeasurement);
-	
-
-
 }
+// BOOL KillTimer(UINT_PTR nIDEvent);
 
 int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct)
 {
 	if (CFrameWnd::OnCreate(lpCreateStruct) == -1)
 		return -1;
+
+	//// create a view to occupy the client area of the frame
+	//if (!m_wndView.Create(NULL, NULL, AFX_WS_DEFAULT_VIEW, CRect(0, 0, 0, 0), this, AFX_IDW_PANE_FIRST, NULL))
+	//{
+	//	TRACE0("Failed to create view window\n");
+	//	return -1;
+	//}
+
+ //   //Create ToolBar
+	//if (!m_wndToolBar.Create(this) ||
+	//	!m_wndToolBar.LoadToolBar(IDR_MAINFRAME))
+	//{
+	//	TRACE0("Failed to create toolbar\n");
+	//	return -1;      // fail to create
+	//}
 
 	if (!m_wndStatusBar.Create(this))
 	{
@@ -457,6 +618,13 @@ BOOL CMainFrame::PreCreateWindow(CREATESTRUCT& cs)
 	return TRUE;
 }
 
+//#define vTimer2_TICK	48
+
+//MK_CONTROL Set if the CTRL key is down.
+//MK_LBUTTON Set if the left mouse button is down.
+//MK_MBUTTON Set if the middle mouse button is down.
+//MK_RBUTTON Set if the right mouse button is down.
+//MK_SHIFT Set if the SHIFT key is down.
 
 afx_msg void CMainFrame::OnLButtonDown(UINT nFlags, CPoint point)
 {
@@ -487,7 +655,6 @@ afx_msg void CMainFrame::OnLButtonDown(UINT nFlags, CPoint point)
 #define MY_LButtonDown		0x01
 #define MY_RButtonDown		0x02
 #define MY_MButtonDown		0x010
-
 wchar_t * __fastcall myMOUSEKEY(int nFlags, wchar_t *wSTin = NULL)
 {
 	wchar_t wST[10] = { L'L', L' ', L' ', L'M', L' ', L' ', L'R', L' ', L' ', 0 };
@@ -633,7 +800,7 @@ void CMainFrame::OnClose()
 	//m_camera->AcquisitionStop.Execute();
 	//delete(m_camera);
 	stimulationBoard.setUV(0);	
-	//SetStimulationBoardStatus(L"b");
+	
 	CFrameWnd::OnClose();
 }
 
@@ -708,7 +875,6 @@ bool CMainFrame::Save(bool bInteractive)
 		int ret = (int)saveDlg.DoModal();
 
 		if (ret == IDOK) {
-			expYear = saveDlg.ExpName();
 			expName = saveDlg.ExpName();
 			meaName = saveDlg.MeaName();
 			filePath = saveDlg.FilePath();
@@ -787,10 +953,8 @@ bool CMainFrame::Save(bool bInteractive)
 				printf("Write Video to %ls\n", outFileVideo);
 				saveAvi(outFileVideo);
 				bKeepUncompressedVideo = false;
-				if (parameters.CompressVideo()) {
-					printf("Compress Video File\n");
+				if (parameters.CompressVideo())
 					compressFile(outFileVideo, bKeepUncompressedVideo);
-				}
 			}
 		}
 
@@ -837,6 +1001,7 @@ bool CMainFrame::compressFile(CString fNameIn, bool bKeepSource) {
 	return true;
 }
 
+// this is not used currently we need to release by ourselves
 bool CMainFrame::saveTiffs(CString rootname) {
 #ifndef MY_NO_pylon
 	CString str;
@@ -1481,12 +1646,18 @@ void __fastcall CMainFrame::myNewMethodDSPCheck(void)
 			if (nTextLength > 3){
 				if (bNew && wStr[3] == L'1' || !bNew && wStr[3] == L'2')
 					bSet = true;
+				else if (nPreCal_ImageCount >= nStableDelay && wStr[4] == '*' || nPreCal_ImageCount < nStableDelay && wStr[4] != '*')
+					bSet = true;
 			}
 			else bSet = true;
 		}
 	}
 	if (bSet){
-		m_wndSBC.SetText(bNew ? L"MED2" : L"MED1", 1, SBT_NOBORDERS);
+		wchar_t sMED[8] = { 'M', 'E', 'D', 'X', '\0', '\0', '\0', '\0'};
+		if (bNew)sMED[3] = '2';
+		else sMED[3] = '1';
+		if (nPreCal_ImageCount < nStableDelay || nSkipCount>0)sMED[4] = '*'; // * means pending
+		m_wndSBC.SetText(sMED, 1, SBT_NOBORDERS);
 	}
 
 }
@@ -1586,7 +1757,7 @@ double CMainFrame::calcDistance()
 			int dd;
 			if ((dd = ((int)*pPix - (int)pixThresh)) > 0) {				//if (*pPix > pixThresh){
 				rowSumL  += dd; //rowSumL++;
-				wRowSumL += (double) roiXpos[j] * dd;
+				wRowSumL += (double)roiXpos[j] * dd;
 				nPixL++;
 			}
 			else {
@@ -1801,7 +1972,7 @@ void CMainFrame::findPeaks()
 			m_Plot[i].m_stats[1].dValue = m_trace[i].getRR();
 			m_Plot[i].m_stats[2].dValue = m_trace[i].getPeak()*100;
 			m_Plot[i].m_stats[3].dValue = m_trace[i].getBaseline() / pix2mm;
-			m_Plot[i].m_stats[4].dValue = m_trace[i].getSNR();
+			m_Plot[i].m_stats[4].dValue = m_trace[i].getSNR() * 100;
 		}
 	}
 }
@@ -1821,26 +1992,25 @@ bool CMainFrame::InitStimulationBoard()
 			break;
 		}
 		//
-		//bExternalTrigger
-		int nStim = stimulationBoard.setStimulation(0,0);
-		bExternalTrigger = false;
+		int nStim = stimulationBoard.setStimulation(0); // = s p
+		//bExternalTrigger = false;
 
 		stimulationBoard.write("q\0", 2); //bQuiet
 
 		bool bThorough = false;
-
 		if (bThorough) {
 			if (bExternalTrigger)
 			{
-				stimulationBoard.write("T");
-				stimulationBoard.write("F");
+				stimulationBoard.write("T\0",2);
+				stimulationBoard.write("F\0", 2);
 			}
 			else {
-				stimulationBoard.write("t");
-				stimulationBoard.write("U");
+				stimulationBoard.write("t\0", 2);
+				stimulationBoard.write("U\0", 2);
 			}
 			//bool bUV   = stimulationBoard.setUV(1, 0);
 			//
+#ifndef MY_NO_pylon
 			//m_camera->AcquisitionMode.SetValue(AcquisitionMode_SingleFrame);
 			//m_camera->AcquisitionStart.Execute();
 			m_camera->Open();
@@ -1851,20 +2021,33 @@ bool CMainFrame::InitStimulationBoard()
 			m_image.AttachGrabResultBuffer(m_ptrGrabResult);
 
 			Sum_On = calcImageSum();
+#else
+			Sum_On = 1000;
+#endif
 
 			outFileImg = parameters.ExportPath() + L"\\uvOn.bmp";
 			//m_image.Save(ImageFileFormat_Bmp, ((CStringA)outFileImg).GetString()); 
+#ifndef MY_NO_pylon
 			m_image.Release();
+			m_ptrGrabResult.Release();
+#endif
 			//UV Off
 			stimulationBoard.write("u");
 			//stimulationBoard.setUV(0);
+#ifndef MY_NO_pylon
 			m_camera->GrabOne(5000, m_ptrGrabResult);
 			m_image.AttachGrabResultBuffer(m_ptrGrabResult);
 			Sum_Off = calcImageSum();
+#else
+			Sum_Off = 0;
+#endif
 			outFileImg = parameters.ExportPath() + L"\\uvOff.bmp";
 			//m_image.Save(ImageFileFormat_Bmp, ((CStringA)outFileImg).GetString()); 
 
+#ifndef MY_NO_pylon
 			m_image.Release();
+			m_ptrGrabResult.Release();
+#endif
 			double IO_ratio = (double)(Sum_On - Sum_Off) / Sum_On;
 			//
 			if (Sum_On < 1 || IO_ratio < 0.8)
@@ -1875,14 +2058,15 @@ bool CMainFrame::InitStimulationBoard()
 				bOK = false;
 			}
 
-			m_ptrGrabResult.Release();
+#ifndef MY_NO_pylon			
 			m_camera->Close();
+#endif
 		}
 		//
 		if (rrVal > 0)
 			stimulationBoard.RR(rrVal);
 		else
-			stimulationBoard.setStimulation(0,0);
+			stimulationBoard.setStimulation(0);
 
 		bOK = true; break;
 	}
@@ -1939,28 +2123,28 @@ bool CMainFrame::InitCamera()
 
 		//pEventHandler = new CSampleCameraEventHandler;
 
-	//m_camera->RegisterCameraEventHandler(pEventHandler, "EventExposureEndData", eMyExposureEndEvent, RegistrationMode_ReplaceAll, Cleanup_Delete, CameraEventAvailability_Optional); //RegistrationMode_ReplaceAll,RegistrationMode_Append
-	//
-	m_camera->Open();
-	// Get camera device information.
-	printf("Camera Device Information\n=========================\n");
-	printf("Vendor            : %s\n", m_camera->DeviceVendorName.GetValue());
-	printf("Model             : %s\n", m_camera->DeviceModelName.GetValue());
-	printf("Firmware version  : %f\n", m_camera->DeviceFirmwareVersion.GetValue());
-	printf("Default settings\n==================\n");
-	printf("Gain              : %.1f\n", m_camera->Gain.GetValue());
-	printf("Exposure time     : %.1f\n", m_camera->ExposureTime.GetValue());
-	printf("FPS      was      : %.1f\n", m_camera->AcquisitionFrameRate.GetValue());
-	printf("MaxNumBuffer      : %d\n", m_camera->MaxNumBuffer.GetValue());
-	printf("MaxNumGrabResults : %d\n", m_camera->MaxNumGrabResults.GetValue());
-	printf("NumEmptyBuffers   : %d\n", m_camera->NumEmptyBuffers.GetValue());
-	printf("GrabLoopPriority  : %d\n", m_camera->GrabLoopThreadPriority.GetValue());
-	printf("IntGEPriority     : %d\n", m_camera->InternalGrabEngineThreadPriority.GetValue());
-    printf("pixelFormat       : %d\n", m_camera->PixelFormat.GetValue());
+		//m_camera->RegisterCameraEventHandler(pEventHandler, "EventExposureEndData", eMyExposureEndEvent, RegistrationMode_ReplaceAll, Cleanup_Delete, CameraEventAvailability_Optional); //RegistrationMode_ReplaceAll,RegistrationMode_Append
+		//
+		m_camera->Open();
+		// Get camera device information.
+		printf("Camera Device Information\n=========================\n");
+		printf("Vendor            : %s\n", m_camera->DeviceVendorName.GetValue());
+		printf("Model             : %s\n", m_camera->DeviceModelName.GetValue());
+		printf("Firmware version  : %f\n", m_camera->DeviceFirmwareVersion.GetValue());
+		printf("Default settings\n==================\n");
+		printf("Gain              : %.1f\n", m_camera->Gain.GetValue());
+		printf("Exposure time     : %.1f\n", m_camera->ExposureTime.GetValue());
+		printf("FPS      was      : %.1f\n", m_camera->AcquisitionFrameRate.GetValue());
+		printf("MaxNumBuffer      : %d\n", m_camera->MaxNumBuffer.GetValue());
+		printf("MaxNumGrabResults : %d\n", m_camera->MaxNumGrabResults.GetValue());
+		printf("NumEmptyBuffers   : %d\n", m_camera->NumEmptyBuffers.GetValue());
+		printf("GrabLoopPriority  : %d\n", m_camera->GrabLoopThreadPriority.GetValue());
+		printf("IntGEPriority     : %d\n", m_camera->InternalGrabEngineThreadPriority.GetValue());
+		printf("pixelFormat       : %d\n", m_camera->PixelFormat.GetValue());
 
 
-	//printf("binningHorizontal : %d\n", m_camera->BinningHorizontal.GetValue());
-	//printf("binningVertical   : %d\n", m_camera->BinningVertical.GetValue());
+		//printf("binningHorizontal : %d\n", m_camera->BinningHorizontal.GetValue());
+		//printf("binningVertical   : %d\n", m_camera->BinningVertical.GetValue());
 
 		//m_camera->BinningHorizontal.SetValue(parameters.GetBinningFactor());
 		//m_camera->BinningVertical.SetValue(parameters.GetBinningFactor());
@@ -1970,11 +2154,9 @@ bool CMainFrame::InitCamera()
 		//maxNumBuf = 300;   //keep 10 secs
 		//m_camera->MaxBufferSize(8834400);
 
-
-
-	m_camera->MaxNumBuffer.SetValue(parameters.ImageBuffer());
-	parameters.ImageBuffer(m_camera->MaxNumBuffer.GetValue());
-	imageStackSize = parameters.ImageBuffer();
+		m_camera->MaxNumBuffer.SetValue(parameters.ImageBuffer());
+		parameters.ImageBuffer((int)m_camera->MaxNumBuffer.GetValue()); // 4G
+		imageStackSize = parameters.ImageBuffer(); if(imageStackSize>MY_MAX_RESERVED_STACK)imageStackSize=MY_MAX_RESERVED_STACK;
 
 		//
 		m_camera->AcquisitionFrameRateEnable.SetValue(true);
@@ -2031,11 +2213,12 @@ bool CMainFrame::InitCamera()
 		}
 
 		//check if there is a GPIO for Flash triggring
-		if (parameters.UvFlash())
+		if (bUvFlash)  // already set in importParameters()
 		{
 			try
 			{
-				m_camera->ShutterMode.SetValue(ShutterMode_GlobalResetRelease);
+				printf("Uv Flash: set Shutter to Global Reset Release"); 
+                m_camera->ShutterMode.SetValue(ShutterMode_GlobalResetRelease);
 				// if the line is GPIO (maybe our camera, only line 3 and 4 is programable)
 				m_camera->LineSelector.SetValue(LineSelector_Line4);   // This value could be LineSelector_Line0 - 7,
 				m_camera->LineMode.SetValue(LineMode_Output); // set this line as output
@@ -2052,7 +2235,6 @@ bool CMainFrame::InitCamera()
 			}
 		}
 		else {
-			//if camera is set to global then lower lines will appear brighter
 			bFlashTrigger = false;
 			m_camera->ShutterMode.SetValue(ShutterMode_Rolling);
 		}
@@ -2213,7 +2395,7 @@ bool CMainFrame::InitPlots()
 			m_Plot[iCount].SetStats(1, "RR",  " = %.1f s",  1.0);	  // RR Distance in sec
 			m_Plot[iCount].SetStats(2, "FOC", " = %.1f %%", 1.0);  // Contraction in %
 			m_Plot[iCount].SetStats(3, "Base"," = %.1f mm", 3.9); // Base distance in mm
-			m_Plot[iCount].SetStats(4, "SNR", " = %.1f dB", 0.0); // Noise in %
+			m_Plot[iCount].SetStats(4, "SNR", " = %.1f %%", 0.0); // Noise in %
 
 			m_Plot[iCount].m_bAxisLY = TRUE;			// left axis
 			m_Plot[iCount].m_bAxisRY = false;			// right axis
@@ -2290,12 +2472,6 @@ VOID CALLBACK myUpdateScreen(HWND hwnd, UINT message, unsigned long long idTimer
 	theApp.pMainFrame->updateScreen();
 }
 
-VOID CALLBACK mySwitchScreen(HWND hwnd, UINT message, unsigned long long idTimer, DWORD dwTime)
-{
-	theApp.pMainFrame->OnLButtonDown(0, CPoint(10,10));
-}
-
-
 void CMainFrame::updateScreen()
 {
 	currTime = (double)clock() / CLOCKS_PER_SEC;
@@ -2330,7 +2506,6 @@ void CMainFrame::importParameters()
 	bUvFlash            = parameters.UvFlash();
 	bStimulate          = parameters.Stimulate();
 	rrVal               = parameters.RR();
-
 	bExternalTrigger    = parameters.ExternalTrigger();
 
 	measurementDuration = parameters.Duration();
@@ -2352,13 +2527,15 @@ void CMainFrame::importParameters()
 	bColorByBase     = parameters.ColorByBase();
 
 	myPreSetMenu(parameters.get_mySet_mskEHM());
+	nStableDelay = parameters.get_Stable_Delay_Frames();
 
-	//Db.host.host = parameters.DbHost();   //url or IP to Database
-	//Db.host.port = parameters.DbPort();   //database Port e.g. 3306
-	//Db.host.name = parameters.DbName();   //database Name e.g. contractionDb
-	//Db.host.user = parameters.DbUser();   //database Username with write priviledges tp forces table
-	//Db.host.pass = parameters.DbPass();   //database password, TDO: store secretely:)
-
+#ifdef USE_DB
+	Db.host.host = parameters.DbHost();   //url or IP to Database
+	Db.host.port = parameters.DbPort();   //database Port e.g. 3306
+	Db.host.name = parameters.DbName();   //database Name e.g. contractionDb
+	Db.host.user = parameters.DbUser();   //database Username with write priviledges tp forces table
+	Db.host.pass = parameters.DbPass();   //database password, TDO: store secretely:)
+#endif
 }
 
 int nFF = 0;
@@ -2393,7 +2570,9 @@ int __fastcall myTimePass_us(int &nSSx, const int nFFx)
 
 VOID CALLBACK myCheckFrame(HWND hwnd, UINT message, unsigned long long idTimer, DWORD dwTime)
 {
-	CMainFrame *pMain = dynamic_cast<CMainFrame *>(theApp.m_pMainWnd); if (pMain == NULL)return;	
+	CMainFrame* pMain = dynamic_cast<CMainFrame*>(theApp.m_pMainWnd); if (pMain == NULL)return;
+	//if (pMain->nCheckFrameIn++ > 0)
+		//return;
 	if (pMain->bGrabbing) {
 		int dn = myTimePass_us(nSS, nFF);	// get time passed in us	
 		int nFF_Count = 0;
@@ -2403,7 +2582,7 @@ VOID CALLBACK myCheckFrame(HWND hwnd, UINT message, unsigned long long idTimer, 
 		pMain->m_camera->RetrieveResult(5000, pMain->m_ptrGrabResult, TimeoutHandling_Return);
 		if (pMain->m_ptrGrabResult->GrabSucceeded())
 		{
-			pMain->addFrameBuffer(pMain->m_ptrGrabResult);
+			pMain->addFrameBuffer(pMain->m_ptrGrabResult); // this contains release function
 			//theApp.pMainFrame->m_image.AttachGrabResultBuffer(theApp.pMainFrame->m_ptrGrabResult);
 			pMain->analyzeFrame();
 			nFF_Count++;
@@ -2411,8 +2590,8 @@ VOID CALLBACK myCheckFrame(HWND hwnd, UINT message, unsigned long long idTimer, 
 
 #else
 
-		bool bGet = mFF2->myGetBlock(nFF);  // get image, nFF is index, 0-based
-		if (bGet){
+		bool bGet = mFF2->myGetBlock(nFF, ((pMain->mskEHM & MY_ENABLE_BK_LIGHT) != 0) ? 2 : 1);  // get image, nFF is index, 0-based
+		if (bGet) {
 			//pMain->drawROIs();			// if image is correctly get, display it
 			pMain->addFrameBuffer(mFF2->pMEM);   // contain recalculate routing
 			//theApp.pMainFrame->m_image.AttachGrabResultBuffer(theApp.pMainFrame->m_ptrGrabResult);
@@ -2426,6 +2605,7 @@ VOID CALLBACK myCheckFrame(HWND hwnd, UINT message, unsigned long long idTimer, 
 		swprintf_s(wStr, 14, L"%d", dn / 10000); pMain->myShowInStatusBar(wStr, 3); nFF += nFF_Count;
 		swprintf_s(wStr, 14, L"%d%c", nFF, (nFF_Count > 0) ? ' ' : '*');	pMain->myShowInStatusBar(wStr, 2);
 	}
+	pMain->nCheckFrameIn = 0;
 }
 
 #ifndef MY_NO_pylon
@@ -2478,36 +2658,104 @@ bool CMainFrame::addFrameBuffer(const unsigned char *pBuf)
 
 #endif
 
+// This function is called in addFrameBuffer, which is called after each frame is about to be analyzed.
 void __fastcall CMainFrame::myNewMethodPreCheck(void)
 {
+	nPreCal_ImageCount++;    // need a clear when each time restart, this is similar to imageStackNum, later always ++.
+
 	if ((mskEHM & MY_CAL_MASK) != 0)
 	{
 		myCal_1(); mskEHM &= ~MY_CAL_MASK;
 	}
-	else if ((mskEHM & MY_NEW_METHOD_MASK) != 0 && (!eFit->isINIT_OK()))   // user select the new methods, but we never started
+	else if ((mskEHM & MY_NEW_METHOD_MASK) != 0)
 	{
-		myCal_1(); mskEHM &= ~MY_CAL_MASK;
-		if (!eFit->isINIT_OK()){			// we try to start, but still not start, we toggle back
-			myNewMethodToggle();
+		nMed2_ImageCount++;	bool bCal = false;
+
+		// here we use >= to avoide the 1st call
+
+		if (!eFit->isINIT_OK() && nPreCal_ImageCount >= nStableDelay)   // user select the new methods, but we never started
+		{
+			myCal_1(); mskEHM &= ~MY_CAL_MASK; bCal = true;
+			if (!eFit->isINIT_OK()){			// we try to start, but still not start, we toggle back
+				myNewMethodToggle();
+			}
+		}
+		else if ((mskEHM & MY_AUTO_CAL_ON) != 0)
+		{ //<mySet_Cal_Interval> // Frame interval for auto-recalcualte 3000-3000000, default is 3000. If  MY_AUTO_CAL_ON is not on, this value is useless.
+			int nCal_Interval = parameters.get_Cal_Val(1); // 1: nCal_Interval; 2: nCal_Arm_Count; 3: nCal_Arm_AVG;
+			if (nCal_Interval > 0 && nMed2_ImageCount >= nCal_Interval)
+			{
+				if ((nMed2_ImageCount % nCal_Interval) == 0)
+				{
+					myCal_1(); mskEHM &= ~MY_CAL_MASK; bCal = true;
+				}
+			}
+		}
+		if (!bCal)
+		{
+			if (nPreCal_ImageCount == nStableDelay)
+			{
+				myCal_1(); mskEHM &= ~MY_CAL_MASK; bCal = true; // this will be used when nPreCal_ImageCount is set to 0 and start again
+			}
 		}
 	}
 }
-void CMainFrame::analyzeFrameSimulate() 
-{
-	iFrame++;
-	timestamp = (double) clock(); //time in seconds
-	//
-	m_time.put(timestamp);
-	//
-	simulateDistance();
-	//calcDistance();
-	findPeaks();
-	AddData();
-	Sleep(5);
-}
+
+//void CMainFrame::analyzeFrameSimulate() // this is currently not used yet
+//{
+//	if (nSkipCount > 0){
+//		nSkipCount--; return;
+//	}
+//	iFrame++;
+//	timestamp = (double) clock(); //time in seconds
+//	//
+//	m_time.put(timestamp);
+//	//
+//	simulateDistance();
+//	//calcDistance();
+//	findPeaks();
+//	AddData();
+//	Sleep(5);
+//}
 
 void CMainFrame::analyzeFrame()
-{
+{	
+	if (nSkipCount > 0){
+		const unsigned char* pucA;
+#ifndef MY_NO_pylon
+		pucA = (const unsigned char*)m_image.GetBuffer();
+#else
+		pucA = (const unsigned char*)mFF2->pMEM;
+#endif
+		if (pucA != NULL) {
+			unsigned short unVal= ((unsigned short)(pucA[0]) + (unsigned short)pucA[1] + (unsigned short)pucA[2]) / 3;
+			unGrabVal[nSkipCount % nGrabCount] = unVal;
+			if (nGrabState == 0) {
+				if (unVal == 0) {
+					unGrabVal[0]++;
+				}
+				else if (unGrabVal[0] > 0)
+				{
+					nGrabState++; unGrabVal[0] = 1;
+				}
+			}
+			else {
+				if (unVal > 0) {
+					unGrabVal[0]++;
+				}
+				if (unGrabVal[0]>1) {
+					nSkipCount = 1;
+				}
+			}
+		}
+		nSkipCount--;
+		if (bGrabbing && bDrawROIs){
+			drawROIs();
+			if (nDrawROIs == 0)
+				nDrawROIs++; // skip the next timer event based update
+		}
+		return;
+	}
 	iFrame++;
 	//m_image.AttachGrabResultBuffer(m_ptrGrabResult);
 #ifndef MY_NO_pylon	
@@ -2516,21 +2764,41 @@ void CMainFrame::analyzeFrame()
 	timestamp = (double)(nFF * 20)*0.001;  // turn to Second
 #endif
 	//
-	m_time.put(timestamp);
-	//
-	calcDistanceP();
-	//calcDistance();
-	findPeaks();
-	AddData();
-	//
-	// keep image in circ_buffer
-	//
-
-	// following code has beed in addFrameBuffer()
-	//imageStackNum++;
-	//imageStackIndx = (imageStackIndx + 1 == imageStackSize) ? 0 : imageStackIndx + 1;
-	////	
-	//m_imageStack[imageStackIndx]=m_ptrGrabResult;	
+	if ((mskEHM & MY_ENABLE_ARM_SIZE) == 0){
+		m_time.put(timestamp);
+		calcDistanceP();//calcDistance();
+		findPeaks();
+		AddData();
+	}
+	else// we need to add frame for arm size
+	{
+		const unsigned char *pucA;
+		int nAdimX, nAdimY;
+#ifndef MY_NO_pylon
+		pucA = (const unsigned char *)m_image.GetBuffer();
+		nAdimX = imageWidth;
+		nAdimY = imageHeight;
+#else
+		pucA = (const unsigned char*)mFF2->pMEM;
+		nAdimX = mFF2->GetWidth();
+		nAdimY = mFF2->GetHeight();
+#endif
+		int n = eFit->myAddImg4Ring(pucA, nAdimX, nAdimY);
+		if (eFit->isCal_OK())
+		{	
+			if ((mskEHM & MY_DSP_ARM_SIZE_OK) == 0) // when first time get good result, we allow the view update
+				mskEHM |= MY_DSP_ARM_SIZE_OK;
+			if (bDrawROIs){
+				nDrawROIs = 0; drawROIs();
+				if (nDrawROIs == 0)
+					nDrawROIs++; // skip the next timer event based update
+			}
+		}
+		if (eFit->isAllCal_OK())
+		{
+			myMeasureArmToggle();
+		}
+	}
 }
 
 void CMainFrame::AddData()
@@ -2577,6 +2845,31 @@ void CMainFrame::UpdateView()
 	}
 }
 
+//void CMainFrame::OnUpdatePane(CCmdUI* pCmdUI)
+//{
+//	pCmdUI->Enable(); // default is TRUE
+//}
+
+/////////////////////////////////////////////////////////////////////////////
+// CDemoView drawing
+
+//void CMainFrame::OnDraw(CDC* pDC)		// this is called by internal OnPaint
+//{
+//	//CDemoDoc* pDoc = GetDocument();  // AAA seems no use
+//
+//	//CFrameWnd::OnDraw
+//}
+
+//BOOL CMainFrame::OnEraseBkgnd(CDC* pDC){
+//	return TRUE;
+//}
+
+//void CMainFrame::OnPaint(){
+//	//CFrameWnd::OnPaint();
+//CPaintDC dc(this);
+//OnPrepareDC(&dc);
+//OnDraw(&dc);
+//}
 
 #define SC_MAXIMIZE2		0xF032	// when double click on the title bar
 #define SC_RESTORE2			0xF122

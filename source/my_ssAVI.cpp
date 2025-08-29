@@ -404,13 +404,41 @@ long long __fastcall myFileSeek(void *hf, long long llPos, unsigned long ulMetho
 	}
 	return uPos.ll;
 }
-
+char myCurPath[MAX_PATH] = {0};
+int __fastcall myAddStr(char *pA, const int nBufSize, const char *pB, const int nFrom = -1 , const int nAddSize = -1)
+{
+	int nB = (nAddSize < 0) ? strlen(pB) : nAddSize;
+	int nA = (nFrom < 0) ? strlen(pA) : nFrom;
+	if (nA + nB >= nBufSize)
+		nB = nBufSize - nA - 1;
+	if (nB>0){
+		myMemcpy(pA + nA, pB, nB);
+	}
+	pA[nA + nB] = 0;
+	return (nA + nB);
+}
+void __fastcall mySetPath0()
+{
+	GetCurrentDirectoryA(MAX_PATH, myCurPath);
+	int n = strlen(myCurPath);
+	if (n > 0){
+		if (myCurPath[n - 1] != '\\' && myCurPath[n - 1] != '/'){
+			myCurPath[n] = '\\'; myCurPath[n + 1] = 0;
+		}
+	}
+	int m = myAddStr(myCurPath, MAX_PATH, "MY_MEM_DATA.tmp");
+}
 bool __fastcall myMEM_File_Open(void *&hf, const long long llSize = -1, bool bForceTrancate = false)
 {
 	bool bRes = false;
 	// void * HANDLE
 	while (1){
-		hf = CreateFileA("MY_MEM_DATA.tmp", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
+		if (myCurPath[0] == 0)
+		{
+			mySetPath0();
+		}
+		//"MY_MEM_DATA.tmp"
+		hf = CreateFileA(myCurPath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
 			FILE_ATTRIBUTE_NORMAL | FILE_FLAG_RANDOM_ACCESS,
 			NULL);
 		if (INVALID_HANDLE_VALUE == hf){
@@ -435,14 +463,17 @@ bool __fastcall myMEM_File_Open(void *&hf, const long long llSize = -1, bool bFo
 	}
 	return bRes;
 }
-
-
 bool __fastcall myMEM_File_OpenRD(void *&hf)
 {
 	bool bRes = false;
 	// void * HANDLE
 	while (1){
-		hf = CreateFileA("MY_MEM_DATA.tmp", GENERIC_READ, FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+		if (myCurPath[0] == 0)
+		{
+			mySetPath0();
+		}
+		//"MY_MEM_DATA.tmp"
+		hf = CreateFileA(myCurPath, GENERIC_READ, FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
 			FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_NORMAL | FILE_FLAG_RANDOM_ACCESS,
 			NULL);
 		if (INVALID_HANDLE_VALUE == hf){
@@ -560,6 +591,7 @@ myMEMF::myMEMF(const int nBlockCount, const int nBlockSize)
 
 	pfHandle = INVALID_HANDLE_VALUE;
 	llSizeCurrent = nBlockCount; llSizeCurrent *= nBlockSize;
+	myCurPath[0] = 0; // current name and file
 
 	if (myMEM_File_OpenRD(pfHandle)){
 		myMEM_File_Read(pfHandle, (char *)&ssHeadRead, sizeof(ssHeadRead), 0);
@@ -633,7 +665,6 @@ myMEMFR::myMEMFR(const char *FN)	// in BOOL CDemoApp::InitInstance() -> new CMai
 {	// *FN = NULL
 	bHeadOK = false;
 	mySetFileName_ex(FN);
-
 	if (myMEM_File_OpenRD(pfHandle, sFileName)){
 		myMEM_File_Read_ex(pfHandle, (unsigned char *)&ssHeadRead, sizeof(ssHeadRead), 0);
 		llSizeRead = myFileSeek(pfHandle, 0, FILE_END);
@@ -647,8 +678,11 @@ myMEMFR::myMEMFR(const char *FN)	// in BOOL CDemoApp::InitInstance() -> new CMai
 	else llCurrent = 0;
 
 	pFrameBuf = NULL; myHBMP = NULL; pLineBuf = NULL; pLineBufBMP = NULL; nIndex0 = nCopyWidth = nCopyHeight = 0;
+	cType = NULL; nIndex2Type = NULL; nS_T1 = nS_T2 = -1; nCount_T1 = nCount_T2 = 0; nIndex_T1 = nIndex_T2 = 0;
 
 	if (bHeadOK){
+		cType = new char[ssHeadRead.nBlockCount];
+		nIndex2Type = new int[ssHeadRead.nBlockCount];
 		pMEM = new unsigned char[ssHeadRead.nBlockSize];
 		// hbmp
 		int nBitPerPixel = 8;
@@ -721,12 +755,47 @@ myMEMFR::myMEMFR(const char *FN)	// in BOOL CDemoApp::InitInstance() -> new CMai
 				//ReleaseDC(NULL, hDC);
 			} // end_if (myHBMP == NULL)
 		} // end_if (pBMP != NULL)
+
+		// Frame Type
+		if (cType != NULL && nIndex2Type != NULL)
+		{
+			// clear
+			for (int i = 0; i < ssHeadRead.nBlockCount; i++){
+				cType[i] = 0; nIndex2Type[i] = -1;
+			}
+			int nLen;
+			char cBuf8[8];
+			// read all frame first 4 byte
+			for (int i = 0; i < ssHeadRead.nBlockCount; i++){
+				long long llStart = (long long)((i + nIndex0) % ssHeadRead.nBlockCount) * (nLen = ssHeadRead.nBlockSize) + ssHeadRead.llFirst;
+				if (llStart != llCurrent){
+					llCurrent = myFileSeek(pfHandle, llStart, FILE_BEGIN);
+				}
+				if (llStart != llCurrent || nLen < 1)break;
+				int nWR = myMEM_File_Read_ex(pfHandle, (unsigned char*)cBuf8, 4);
+				if (nWR != 4)break;
+				if ((cType[i] = cBuf8[0]) == 2)
+					nCount_T2++;
+				else
+					nCount_T1++;
+			}
+			// sorting
+			nIndex_T1 = nIndex_T2 = 0;
+			int *nIndex2Type2 = nIndex2Type + nCount_T1;
+			for (int i = 0; i < ssHeadRead.nBlockCount; i++)
+			{
+				if (cType[i] == 2)
+					nIndex2Type2[nIndex_T2++] = i;
+				else
+					nIndex2Type[nIndex_T1++] = i;
+			}
+			nIndex_T1 = nIndex_T2 = 0;
+		}
 	}
 	else{
 		nFrameWidth = 0; nFrameHeight = 0;
 		pMEM = NULL; pBMP = NULL;
-	}
-	
+	}	
 }
 myMEMFR::~myMEMFR()
 {
@@ -746,12 +815,43 @@ myMEMFR::~myMEMFR()
 	
 	if (pMEM != NULL)
 		delete[] pMEM;
+
+	if (nIndex2Type != NULL)
+		delete[] nIndex2Type;
+
+	if (cType != NULL)
+		delete[] cType;
+
 }
 int __fastcall myMEMFR::mySetFileName_ex(const char *FN)
 {
 	return myStrcpy(sFileName, FN, MAX_PATH);
 }
-bool __fastcall myMEMFR::myGetBlock(const int nIndex)  // in timer, called myCheckFrame.
+bool __fastcall myMEMFR::myGetBlock(const int nIndex, const int nType)  // in timer, called myCheckFrame.
+{	//nType = 1
+	int *n0;
+	int n0Count, nx0 = 0;
+	if (nType == 2 && nCount_T2 > 0){
+		n0 = nIndex2Type + nCount_T1;
+		n0Count = nCount_T2;
+		if (nIndex_T2 == 0){
+			nx0 = nIndex_T2 = nIndex;
+		}
+	}
+	else{
+		n0 = nIndex2Type;
+		n0Count = nCount_T1;
+		if (nIndex_T2 != 0)
+			nIndex_T2 = 0;      // this line will always set to start
+	}
+	int nIndex2;
+	if (n0Count > 0)
+		nIndex2 = n0[(nIndex - nx0) % n0Count];
+	else nIndex2 = 0;
+	//if (cType[nIndex2] == nType)
+	return myGetBlock_ex(nIndex2);
+}
+bool __fastcall myMEMFR::myGetBlock_ex(const int nIndex)  // in timer, called myCheckFrame.
 {
 	bool bRes = false;
 	while (pMEM != NULL){

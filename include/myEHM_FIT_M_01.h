@@ -139,6 +139,29 @@ public:
 	virtual bool __fastcall isINIT_OK(void);
 	virtual bool __fastcall myDllTestLoad(void);
 
+	// call this to set an average number, when set ok, return true. value is 1 to 300, if set OK, old memory will be deleted
+	// But the data memory will not be deleted, if the new measurement time is the same as old
+	virtual bool __fastcall mySetAVG(const int nAVG, const int nCount);
+	
+	// add image, return is the count, when adding = AVG, calculate. After this, new adding will return 1;
+	// Function will not delete the buffer, if image size is changed, please delete the memory otherwise will get error.
+	virtual int __fastcall myAddImg4Ring(const unsigned char *pImg, const int n1, const int n2);
+
+	// free memory
+	virtual void __fastcall myFreeRingMEM(const bool bAll = false);
+
+	// try to find and calcualte the ring arm size info.
+	// input image is bright field image, or bright field together with fluorecense.
+	// function will try to find the visible ring structures in terms of a probablity, using a pre-trained DLNN based method.
+	// Depend on the number of rings, function will take 1~3 seconds to calcualte. 
+	virtual void __fastcall myCalRingPara(const unsigned char *pImg, const int n1, const int n2);
+	
+	// Before using the RingParameter[48][8], always check if the Cal_OK is set to true.
+	virtual bool __fastcall isCal_OK(void);
+
+	virtual bool __fastcall isAllCal_OK(void);
+
+
 	// dOut is 48 distances
 	// bAdd will add the RAW images into MEM_File, for future to read the raw data if exe file crashed e.g.
 	// return is the ID, one can use this ID to get the data by myGetANA(const int nID, double *dOut);
@@ -184,7 +207,7 @@ public:
 
 	virtual bool __fastcall mySetMEMFile(const int n1, const int n2, const int nBlockCount = MY_MAX_MEM_FRAME);
 	virtual bool __fastcall myCloseMEMFile(void);
-	virtual bool __fastcall myAddData(const int nIndex, const char *pBuf);
+	virtual bool __fastcall myAddData(const int nIndex, const char *pBuf, const int nType = 1);
 	virtual void __fastcall mySetUser(const int* p, const int nCount = 0);
 
 
@@ -195,6 +218,7 @@ public:
 	int nXXYY[48][8];	//XXYY are pore_X_Left, X_Right, Y_Left, Y_Right, XY_corner_Left, right.
 	double preFit[96][12]; // AF1_Amp, AF2_X0, AF3_Sigma, AF6_Offset, AF7_Sigma2, Error_5_Values, BK, Corrected value	
 	double preVal[48][4];
+	double RingParameter[48][8]; //Max_cc,  cc-y,  cc-x,  p of ring, top-arm-width, bottom-arm-width, top_y, bottom_y; p > 0.99 will be count
 	double *preFitLast;
 	double *pANAIn;
 	double *pLineIn;
@@ -212,6 +236,15 @@ public:
 	volatile int nStartEnable;
 	volatile long long llFrameLastT;
 	volatile myOBJ48_Tag * sOBJ_LastT;
+	
+	// used for avg
+	unsigned int	*pnAddedImg;
+	unsigned char	*pcAVGImg;
+	double			*pArmData;
+	int				nArmCalDoneCount;
+	int				nArmCalCount;
+	int				nAVGCount;
+	int				nAddedCount;
 
 protected:
 
@@ -222,6 +255,7 @@ protected:
 	int nMaxDatCount;
 	int nFrameRate;
 	volatile bool bLoad_OK;
+	volatile bool bCal_OK;
 };
 //---------------------------------------------------------------------------
 void __fastcall myMemcpy(char *A, const char *B, int n);

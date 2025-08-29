@@ -81,7 +81,9 @@ public:
 	afx_msg void OnNewMethod();
 	afx_msg void OnDspPole();
 	afx_msg void OnMouseTrap();
-
+	afx_msg void OnArmSize();
+	afx_msg void OnBKLight();
+	afx_msg void OnEXPA();
 	DECLARE_MESSAGE_MAP()
 private:
 	
