@@ -1,4 +1,25 @@
-# FOC48 – project context / handover
+Context / handoff — moved
+
+The curated handoff for this project now lives in the `.agents/` directory:
+
+| File | Content |
+|---|---|
+| `.agents/handoff.md` | start here: startup order, layout, secrets rules |
+| `.agents/state.md` | active goal, requirements, done, blockers, next steps, decisions |
+| `.agents/sessions/` | one distilled note per working session |
+| `.agents/adr/` | decisions (e.g. ADR-0001 on curated handoffs) |
+
+Project documentation stays in `docs/`:
+
+* `docs/BUILD.md` — toolchain and how to port the camera layer
+* `docs/CHANGELOG-review.md` — the defects fixed in the current revision
+
+Quick resume:
+
+```bash
+git clone https://github.com/meyerti/foc48.git && cd foc48
+# then read .agents/handoff.md -> .agents/state.md -> latest session note
+```
 
 > **Purpose of this file:** everything needed to continue work on this program,
 > either by a human or by an AI assistant, on another machine.  Read this first,

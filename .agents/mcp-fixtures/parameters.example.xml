@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  FOC48 - minimal parameter file (fixture).
+
+  Shape and defaults taken from include/Parameters.h; every tag below is read
+  by Parameters::read() and written by Parameters::write().  Values are the
+  built-in defaults, so this file is also a usable starting point.
+
+  Replace the placeholder path and the COM port with values that are valid on
+  your machine.  No measurement data, no credentials, no internal hosts.
+-->
+<Parameters>
+  <!-- camera -->
+  <bSimulate>0</bSimulate>
+  <binningFactor>1</binningFactor>
+  <imgWidth>0</imgWidth>            <!-- 0 = full sensor -->
+  <imgHeight>0</imgHeight>          <!-- 0 = full sensor -->
+  <xOffset>0</xOffset>
+  <yOffset>0</yOffset>
+  <cameraClock>1000000000</cameraClock>   <!-- overwritten by the camera frequency -->
+  <exposureTime>100</exposureTime>        <!-- us -->
+  <frameRate>50</frameRate>               <!-- Hz -->
+  <Gain>25.0</Gain>                       <!-- dB -->
+  <reverseX>0</reverseX>
+  <reverseY>0</reverseY>
+
+  <!-- analysis -->
+  <pixThresh>127</pixThresh>        <!-- global fg/bg cut, 0..255 -->
+  <pixUse>0.020</pixUse>            <!-- fraction of brightest pixels = pole -->
+  <peakThresh>0.600</peakThresh>    <!-- contraction threshold vs. trace range -->
+  <noiseThresh>8.000</noiseThresh>  <!-- contraction threshold in sigma -->
+  <xGrid>18.000</xGrid>             <!-- well pitch on the sensor, mm -->
+  <yGrid>9.000</yGrid>
+  <ratioRows>0.400</ratioRows>      <!-- analysed fraction of the well height -->
+  <ratioCols>0.500</ratioCols>      <!-- analysed fraction of the well width -->
+
+  <!-- schedule -->
+  <duration>130.0</duration>        <!-- s per measurement -->
+  <saveTime>120.0</saveTime>        <!-- s written to the csv, <0 = all -->
+  <interval>1.000</interval>        <!-- h between measurements -->
+  <measurements>1</measurements>
+  <autoSave>0</autoSave>
+  <autoClose>0</autoClose>
+
+  <!-- trace buffers -->
+  <slowBufferSize>501</slowBufferSize>
+  <fastBufferSize>15</fastBufferSize>
+  <peakBufferSize>21</peakBufferSize>
+
+  <!-- output -->
+  <saveVideo>0</saveVideo>
+  <compressVideo>0</compressVideo>
+  <saveTraceStats>0</saveTraceStats>
+  <imageBuffer>16</imageBuffer>     <!-- frames kept for the video ring -->
+  <exportPath>./data</exportPath>   <!-- placeholder; was a machine absolute path -->
+  <suffix></suffix>
+
+  <!-- stimulation board -->
+  <arduinoPort>4</arduinoPort>
+  <externalTrigger>1</externalTrigger>
+  <uvFlash>1</uvFlash>
+  <bStimulate>0</bStimulate>
+  <RR>0</RR>                        <!-- stimulation interval, ms -->
+
+  <!-- plot colours + menu state -->
+  <colorByTwitch>1</colorByTwitch>
+  <colorByBase>0</colorByBase>
+  <mySet_mskEHM>0x00000000</mySet_mskEHM>
+</Parameters>
