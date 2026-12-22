@@ -232,6 +232,22 @@ DWORD ReadString(TCommPort &cp, char *sz, const int size)
 #define MY_MAIN_TIMEOUT				2000
 
 
+// ---------------------------------------------------------------------------
+// Serial protocol of the stimulation board (115200 8N1, one command letter,
+// optionally followed by " \value"):
+//
+//   '0'        device name ("LightStimulator"), used for identification
+//   'U'        UV on ("U \s" = auto off after s),  'u' = UV off
+//   'F'        flash on the exposure trigger ("F \us" = flash length), 'f' off
+//   'S'        stimulation on ("S \ms" = interval), 's' = off
+//   'P'/'p'    permanent stimulation on/off
+//   'T'/'t'    external trigger on/off
+//   'N \n'     number of pulses, 'W \ms' pulse width, 'R \row' active row
+//   'm'        board time in us, 'I' loop timing, 'v' firmware version
+//
+// The port is opened for every command (mySend4), the answer is collected for
+// at most MY_MAIN_TIMEOUT ms and returned in strRead.
+// ---------------------------------------------------------------------------
 int __fastcall mySend4(const int nCOM, const char *sValue, int &nInOutLen, char *pBuf, const int nBufLen){
 
 	while (1){

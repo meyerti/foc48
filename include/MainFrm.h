@@ -68,6 +68,23 @@ VOID CALLBACK myUpdateScreen	(HWND hwnd, UINT message, UINT_PTR idTimer, DWORD d
 //VOID CALLBACK myUpdateScreen(HWND hwnd, UINT message, UINT idTimer, DWORD dwTime);
 
 
+// ---------------------------------------------------------------------------
+// CMainFrame - owns everything that is not a dialog:
+//
+//   camera      m_camera (pylon), m_image = the current frame for display and
+//               saving, m_imageStack[] = the video ring (imageStackSize frames)
+//   image       imageWidth/imageHeight are the sensor ROI in pixel
+//   geometry    xGrid/yGrid (well pitch), roiRows/roiCols (one pole window),
+//               roiPixList/roiPixOffset[] (see InitROIs()), nWellXY[][]
+//   traces      m_trace[48] (distance + derived signals), m_time (time base)
+//   plots       m_Plot[48] (8 rows x 6 columns)
+//   state       mskEHM bit mask (menu state, MED1/MED2, display options)
+//   schedule    checkFrameTimer (frame polling), updateScreenTimer (2 Hz),
+//               measurementStartTimer (interval), measurementStopTimer
+//
+// One measurement: StartMeasurement() -> frames are analysed ->
+// StopMeasurement() -> Save() -> next measurement or OnClose().
+// ---------------------------------------------------------------------------
 class CMainFrame : public CFrameWnd
 {
 public:

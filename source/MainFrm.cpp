@@ -1889,10 +1889,8 @@ bool CMainFrame::InitStimulationBoard()
 
 
 // ---------------------------------------------------------------------------
-// Parses  *.sln  build configuration helper? no - this is the camera setup.
-// ---------------------------------------------------------------------------
-// Finds the pylon transport layer and at least one device.  Asks the user to
-// plug the camera in and retries.
+// Initialises pylon and finds the first camera.  If no device is found the user
+// is asked to plug the camera in and may retry.
 // ---------------------------------------------------------------------------
 CTlFactory * CMainFrame::InitTransportLayer() {
 	bool bReturn = false;

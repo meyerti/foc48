@@ -116,6 +116,17 @@ void CMyCmdLineInfo::ParseParam(const TCHAR* pszParam, BOOL bFlag, BOOL bLast)
 
 void myError(HWND hWnd, const char* lpFunction, int dw);
 
+// ---------------------------------------------------------------------------
+// Application start-up, in this order:
+//   1. parameter file (command line argument or C:\Labhub\import\myrPlate.xml)
+//   2. main frame (LoadFrame) and a test load of my48WellFF_vF.dll
+//   3. read the parameters, optional experiment name from the command line
+//   4. camera initialisation (pylon) - aborts if no device can be opened
+//   5. stimulation board initialisation (Arduino) - aborts if not found
+//   6. buffers, 48 plot windows and the ROI grid
+//   7. timers (frame polling, 2 Hz screen refresh, measurement schedule) and
+//      the first measurement
+// ---------------------------------------------------------------------------
 BOOL CDemoApp::InitInstance()
 {
 	CWinApp::InitInstance();

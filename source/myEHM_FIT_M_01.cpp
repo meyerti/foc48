@@ -362,6 +362,20 @@ inline double myDD(const double X, const double Y, const double X2, const double
 // dd * ( 0.5 - AF3 / (AF3 + AF7) ) + AF2
 //
 
+// ---------------------------------------------------------------------------
+// Fits both poles of the wells assigned to this worker thread (stride loop
+// below) and stores the 48 distances in pOutDD.
+//
+// Model per pole (myGauss2D_Asym_tt): an asymmetric 2-D Gaussian
+//   y = A0 * exp(-0.5*(dx^2/sx^2 + dy^2/sy^2)) + offset
+// with a different sigma left and right of the centre (AF3 / AF7), fitted with
+// Levenberg-Marquardt on the 1-D row sum of the pole window.
+//
+// The fitted centre is corrected for the asymmetric truncation of the spot at
+// the window border:
+//   x_corr = x_fit + dd * (0.5 - sx/(sx + sx2)),   dd = 17 (window offset)
+// pFitOut keeps 12 fit values per pole, pOutDD the resulting distance [px].
+// ---------------------------------------------------------------------------
 void __fastcall myEHM_FIT::FF48(const int nTID, volatile char *cThreadWork, const unsigned char *pIn2D, unsigned char *pOut2D, double *pOut1D, double *pOutDD, MyLMFIT &lm, double *pFitOut, const int nEx)
 {	// const int nEx = 2
 	//  pOut2D is 240 * 6, 60 * 8

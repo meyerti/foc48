@@ -5,6 +5,18 @@
 // ---------------------------------------------------------------------------
 // One well: raw distance plus the derived signals used for peak detection.
 //
+// Signal chain (see trace::put):
+//
+//   raw distance [px] --> lowPass (3 sample moving average)
+//                          +--> fastTrace (0.33 s)  peak search
+//                          +--> slowTrace (10 s)    baseline, range, threshold
+//                          +--> noise (squared deviation, sigma for the threshold)
+//
+// Peak detection (trace::findPeak): a contraction *shortens* the distance, so a
+// peak is a local *minimum* of fastTrace.  It is accepted when the drop below
+// slowTrace.MAX() exceeds max(peakThresh * range, noiseThresh * sigma) and no
+// peak was accepted within half the fast window (refractory period).
+//
 // Units: the raw distance is in pixel (the value that is written to the .csv
 // file).  A failed measurement is represented by 0.0 in the raw trace (the
 // external parser relies on numeric values only) but is flagged as invalid so

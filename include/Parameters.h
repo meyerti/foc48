@@ -19,6 +19,43 @@
 // All user parameters of one run.  They are read from / written to a small XML
 // file (see read() / write()).
 //
+// Parameter reference (XML tag -> meaning, unit, typical value):
+//
+//   bSimulate           simulation mode (reserved)                          0
+//   binningFactor       camera binning, 1 = off                             1
+//   imgWidth/imgHeight  requested sensor ROI, 0 = full frame               [px]
+//   xOffset/yOffset     sensor ROI offset                                  [px]
+//   pixThresh           global foreground/background cut                   [0..255]
+//   pixUse              fraction of the brightest pixels that forms a pole 0.02..0.05
+//   peakThresh          contraction threshold, fraction of the current
+//                       10 s range of the trace                            0.6
+//   noiseThresh         peak threshold in multiples of sigma               8
+//   exposureTime        camera exposure                                    [us]
+//   frameRate           requested frame rate                               [Hz]
+//   Gain                camera gain                                        [dB]
+//   xGrid, yGrid        well pitch on the sensor                           [mm]
+//   ratioRows           analysed fraction of the well height               0.4
+//   ratioCols           analysed fraction of the well width                0.5
+//   duration            measurement length                                 [s]
+//   saveTime            part of the trace that is written, <0 = all        [s]
+//   interval            pause between measurements                         [h]
+//   measurements        number of measurements                             [-]
+//   autoSave/autoClose  save / close at the end of a measurement           [0/1]
+//   saveVideo, compressVideo, saveTraceStats   output options              [0/1]
+//   imageBuffer         frames kept for the video ring                     [-]
+//   slowBufferSize, fastBufferSize, peakBufferSize   trace buffers         [-]
+//   arduinoPort         COM port of the stimulation board                  4
+//   externalTrigger     stimulation triggered by the camera                1
+//   uvFlash             camera Line4 drives the UV flash                   1
+//   bStimulate, RR      stimulation on / interval                          [ms]
+//   ledIntensity        illumination setpoint                              0.5
+//   cameraClock         timestamp tick frequency (read from the camera)    [Hz]
+//   reverseX/reverseY   mirror the image                                   0
+//   colorByTwitch/colorByBase  plot background colour mode                 1 / 0
+//   exportPath          root folder of the measurements
+//   suffix              appended to the measurement names
+//   mySet_mskEHM        saved menu state, hexadecimal
+//
 // NOTE: the MySQL code was removed.  A separate lightweight parser now reads
 // the .csv files produced by this program and pushes them into the results
 // database.

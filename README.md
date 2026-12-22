@@ -103,5 +103,8 @@ The `.csv` contains no header line on purpose – values are read numerically an
 
 ## Documentation
 
+* `docs/CONTEXT.md` – project map, requirements, current state, next steps,
+  **and how to hand the work over to another machine / AI session**
+* `docs/AI_SESSION.md` – copy-paste prompt to continue the work in a new session
 * `docs/BUILD.md` – detailed build / porting notes
 * `docs/CHANGELOG-review.md` – list of the defects fixed in this revision
