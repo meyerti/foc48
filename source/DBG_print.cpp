@@ -20,15 +20,14 @@ long long gl_llSize;
 int __fastcall myAddText(HWND hh, const char *pStr);
 
 int myDBG_print(const char* format, ...) {
-	//{
-	static char s_printf_buf[2048];
+	// local buffer: the old static buffer was shared by the UI thread and the
+	// eight analysis threads (torn log lines)
+	char s_printf_buf[2048];
 	va_list args;
 	va_start(args, format);
-	int nSize = _vsnprintf_s(s_printf_buf, sizeof(s_printf_buf) - 1, format, args);
+	int nSize = _vsnprintf_s(s_printf_buf, sizeof(s_printf_buf), _TRUNCATE, format, args);
 	va_end(args);
-	if (nSize > 0)
-		s_printf_buf[nSize] = 0;
-	s_printf_buf[2047] = 0;
+	if (nSize < 0) s_printf_buf[sizeof(s_printf_buf) - 1] = 0;
 	if (hDBG != 0)
 		myAddText(reinterpret_cast<HWND>(hDBG), s_printf_buf);
 	else

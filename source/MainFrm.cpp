@@ -1,4 +1,39 @@
 
+// ===========================================================================
+//  MainFrm.cpp - frame window: camera, 48-well ROIs, traces, files
+// ===========================================================================
+//
+//  Data flow for one frame (every ~20 ms at 50 fps):
+//
+//    myCheckFrame()            WM_TIMER, polls the camera
+//      RetrieveResult()        one frame from the GigE/USB3 stream
+//      addFrameBuffer()        -> m_image (for display/saving), video ring m_imageStack[]
+//      analyzeFrame()
+//        timestamp             from the camera clock, [s]
+//        m_time.put(t)         time base of the traces
+//        calcDistanceP()       -> 48 distances [px], 0.0 = failed measurement
+//             MED2 (default)   eFit->myANA_48(): 2-D asymmetric Gaussian fit per
+//                              pole, running on 8 threads inside my48WellFF_vF.dll
+//             MED1 (fallback)  myGetImgXY_iW(): intensity weighted centroid of the
+//                              brightest pixUse% of each half ROI
+//        m_trace[i].put(...)   ring buffers, running statistics
+//        findPeaks()           contraction = local minimum of the distance
+//        AddData()             feed the 48 plot windows
+//    updateScreen()            WM_TIMER at 2 Hz: drawPlots() / drawROIs()
+//
+//  Units: distance and everything derived from it is in *pixel*.  The .csv keeps
+//  pixel, the UI converts to mm with pix2mm (= pixel per mm).  A distance of 0.0
+//  means "pole not found" and is written to the file but never used for the
+//  signal processing (see trace::put()).
+//
+//  Threading: everything in this file runs on the UI thread.  Only the pole
+//  fitting inside my48WellFF_vF.dll uses worker threads; myANA_48() waits for
+//  them, so one frame's analysis blocks this thread for its duration.
+//
+//  ROI geometry: the plate is 8 rows x 6 columns; each well is split into a left
+//  and a right half with one fluorescent pole per half.  See InitROIs().
+// ===========================================================================
+
 #include "MainFrm.h"
 #include "48well.h"		// //#include <afxext.h>         // MFC extensions
 #include "SaveDialogWn.h"
@@ -10,6 +45,9 @@
 #include "trace.h"
 
 #include "myEHM_FIT_M_01.h"
+
+#include <chrono>       // myTimePass_ms()
+#include <string>       // std::exception::what()
 
 
 using namespace GenApi;
@@ -106,9 +144,10 @@ CMainFrame::CMainFrame(CWinApp *p)
 	nWell = nRowCount*nColCount;
 	m_trace=NULL;
 	m_Plot=NULL;
-	roiPixOffset=NULL;  //array of 96
-	roiXpos=NULL;   //array of roiPix
-	RowSumR=NULL;
+	roiPixOffset = NULL;    //array of 48 first pixels of each ROI
+	roiPixOffsetX = NULL;
+	roiPixOffsetY = NULL;
+	roiPixList = NULL;
 	if (eFit == NULL)
 		eFit = new myEHM_FIT;
 }
@@ -116,24 +155,32 @@ CMainFrame::~CMainFrame()
 {
 
 	if (m_camera != NULL) {
-		if (m_camera->IsGrabbing())
-			m_camera->StopGrabbing();
+		try {
+			if (m_camera->IsGrabbing())
+				m_camera->StopGrabbing();
+		}
+		catch (...) {}
 	}
 
-	delete[] m_trace;
-	delete[] m_Plot;
-	delete[] roiPixOffset;  //array of 96
-	delete[] roiXpos;   //array of roiPix
-	delete[] RowSumR;
+	delete[] m_trace;  m_trace = NULL;
+	delete[] m_Plot;   m_Plot = NULL;
+	delete[] roiPixOffset;   roiPixOffset = NULL;
+	delete[] roiPixOffsetX;  roiPixOffsetX = NULL;
+	delete[] roiPixOffsetY;  roiPixOffsetY = NULL;
+	delete[] roiPixList;     roiPixList = NULL;
 	//SetStimulationBoardStatus('b');
 
 	if (m_camera != NULL) {
-		if (m_camera->IsOpen())
-			m_camera->Close();
+		try {
+			if (m_camera->IsOpen())
+				m_camera->Close();
+		}
+		catch (...) {}
 		try {
 			delete m_camera;
 		}
 		catch (...) {}
+		m_camera = NULL;
 	}
 	PylonTerminate();
 
@@ -145,17 +192,28 @@ CMainFrame::~CMainFrame()
 
 ULONG CMainFrame::GetGestureStatus(CPoint /*ptTouch*/) { return 0; }
 
+// Opens the camera (if needed), starts the stream and switches the UV
+// illumination on (flash mode if the camera triggers the light via Line4).
+// Never throws: a pylon error is logged and bGrabbing stays FALSE.
 void CMainFrame::StartCamera()
 {
-	if (!m_camera->IsOpen())
-		m_camera->Open();
-	//
-	if (!m_camera->IsGrabbing())
-		m_camera->StartGrabbing();
-	//
-	stimulationBoard.setUV(1, bUvFlash, m_camera->ExposureTime());	
-	//
-	bGrabbing = true;
+	if (m_camera == NULL) return;
+	try {
+		if (!m_camera->IsOpen())
+			m_camera->Open();
+		//
+		if (!m_camera->IsGrabbing())
+			m_camera->StartGrabbing();
+		//
+		stimulationBoard.setUV(1, bUvFlash, m_camera->ExposureTime());
+		//
+		bGrabbing = true;
+	}
+	catch (const std::exception &ex) {
+		// an exception must never escape into the message loop
+		printf("StartCamera failed: %s\n", ex.what());
+		bGrabbing = false;
+	}
 }
 
 void CMainFrame::StimulationBoard_WR(const char * cIn)
@@ -213,12 +271,22 @@ void __fastcall CMainFrame::myCal_0(void)
 		mskEHM |= MY_CAL_MASK;
 	}
 }
+// ---------------------------------------------------------------------------
+// Well geometry handed to the DLL: 6 columns x 8 rows, each well has two poles
+// separated by (xGrid - roiCols*2) pixel, the remaining height is free.
+//   nSSB = { pole distance x, well height, gap x, gap y, 0, 0 }  (0 based)
+// ---------------------------------------------------------------------------
 void __fastcall CMainFrame::myCal_nSSB(int *nSSB)
 {
 	// ssB=[info.nRev2(6),info.nRev2(5)*2,info.nRev2(4)-info.nRev2(6),info.nRev2(3)-info.nRev2(5)*2,0,  0];  % 0 based
 	nSSB[0] = roiCols * 2; nSSB[1] = roiRows; nSSB[2] = xGrid - nSSB[0]; nSSB[3] = yGrid - nSSB[1];	nSSB[4] = 0; nSSB[5] = 0;
 }
 // real recalculating routing
+// ---------------------------------------------------------------------------
+// Recalibrates the MED2 pole search from the current frame (menu: Re-Cal).
+// myCal_1() feeds the image and the well geometry to my48WellFF_vF.dll, which
+// derives the 96 pole windows and the Gaussian fit priors for the next frames.
+// ---------------------------------------------------------------------------
 void __fastcall CMainFrame::myCal_1(void)
 {
 	if (eFit != NULL)
@@ -275,14 +343,27 @@ int __fastcall CMainFrame::myMouseTrapToggle(void)
 {
 	return myToggle_Ex(mskEHM, ID_VIEW_NO_TRAP, MY_MOUSE_TRAP_EX);
 }
+// Stops the acquisition *before* closing the camera (Close() on a grabbing
+// camera throws), then switches the illumination off.  Called between
+// measurements and from OnClose().
 void CMainFrame::StopCamera() {
 	//
-	printf("Close Camera\n");
-	if (m_camera->IsOpen())
-		m_camera->Close();
-	// first stop camera so that last image in buffer is stil lit
-	stimulationBoard.setUV(0);
+	printf("Stop Grabbing / close Camera\n");
 	bGrabbing = false;
+	if (m_camera != NULL) {
+		try {
+			// stop the acquisition first, Close() on a grabbing camera throws
+			if (m_camera->IsGrabbing())
+				m_camera->StopGrabbing();
+			if (m_camera->IsOpen())
+				m_camera->Close();
+		}
+		catch (const std::exception &ex) {
+			printf("StopCamera failed: %s\n", ex.what());
+		}
+	}
+	// illumination off after the last frame has been retrieved
+	stimulationBoard.setUV(0);
 }
 void __fastcall  CMainFrame::myPreSetMenu(const int mskEHM_in)
 {
@@ -312,52 +393,80 @@ void __fastcall  CMainFrame::myPreSetMenu(const int mskEHM_in)
 	}
 }
 
+// Starts one measurement: clears the ring buffers, arms the stop timer and
+// begins grabbing.  Ignores the request while a measurement is still running
+// (the periodic start timer can fire before a slow analysis has finished).
 void CMainFrame::StartMeasurement()
 {	
-	//
+	// only one measurement at a time: a slow analysis must never start a second
+	// measurement on top of the first one
+	if (bMeasuring) {
+		printf("StartMeasurement ignored, a measurement is still running\n");
+		return;
+	}
+	KillTimer(measurementStopTimer);
+
 	resetBuffer();   // remove this line will solve the HEAP error, Bao
 	//
 	iFrame = 0;
+	nFrameDrops = 0;
+	nFrameTimeouts = 0;
+	imageStackNum = 0;          // fresh video ring for every measurement
+	imageStackIndx = 0;
+
+	measurementStartTime = myNowSec();
+
 	StartCamera(); // has -> stimulationBoard.setUV(1, bUvFlash); 
+	if (!bGrabbing) {
+		printf("StartMeasurement: camera did not start\n");
+		return;
+	}
 	//
 	bMeasuring = true;
-	measurementStartTime = (double) clock() / CLOCKS_PER_SEC;
-	// Add 10 Second to stop time. Save will keep the last measurementDuration seconds and noise from start will be cut
-	SetTimer(measurementStopTimer, (int) (measurementDuration+1) * 1000, myStopMeasurement );
+	// Add 1 Second to stop time. Save will keep the last measurementDuration seconds and noise from start will be cut
+	SetTimer(measurementStopTimer, (UINT)((measurementDuration + 1.0) * 1000.0), myStopMeasurement );
 }
 
+// Ends the running measurement: saves the traces (if autoSave), then either
+// closes the application (last measurement of a batch, so unattended runs
+// terminate) or schedules the next one.
 void CMainFrame::StopMeasurement()
 {
+	KillTimer(measurementStopTimer);
 	//lights Off	
 	bMeasuring = false;
 	//
-	measurementStartTime = measurementStartTime + measurementInterval;
-	//
 	StopCamera();
-	//	m_camera->Close();
 	//
-	printf("ShutDown UV\n");
+	printf("Measurement %d/%d stopped, %d frame timeouts\n", iMeasurement, nMeasurement, nFrameTimeouts);
 	//setTimer
 	stimulationBoard.setUV(0);
 	//
 	//SetStimulationBoardStatus(L"b");
-	KillTimer(measurementStopTimer);
     //
 	if (bAutoSave)
 		Save(FALSE);
 	//
-	if (iMeasurement >= nMeasurement)
+	if (iMeasurement >= nMeasurement) {
+		// batch mode: the application is closed after the last measurement
 		OnClose();
-	else
+	}
+	else {
 		iMeasurement = iMeasurement + 1;
-	//
-	//
+		// schedule for the display; the periodic measurementStartTimer starts the run
+		measurementStartTime = myNowSec() + measurementInterval;
+	}
 }
 
 void CMainFrame::mySetTimer()
 {
-	SetTimer(checkFrameTimer,		checkFrameInterval,					myCheckFrame);
-	SetTimer(updateScreenTimer,		(int)updateScreenInterval,			myUpdateScreen);
+	// make sure no timer is running twice after a restart
+	KillTimer(checkFrameTimer);
+	KillTimer(updateScreenTimer);
+	KillTimer(measurementStartTimer);
+
+	SetTimer(checkFrameTimer,		checkFrameInterval,				myCheckFrame);
+	SetTimer(updateScreenTimer,		(int)updateScreenInterval,		myUpdateScreen);
 	SetTimer(measurementStartTimer, (int)(measurementInterval * 1000),	myStartMeasurement);
 }
 
@@ -464,6 +573,20 @@ afx_msg void CMainFrame::OnMouseMove(UINT nFlags, CPoint point)
 	}
 }
 
+// ---------------------------------------------------------------------------
+// Computes the ROI grid from the image size and the plate parameters.
+//
+//   xGrid, yGrid  distance between two well centres [px]
+//   roiRows       ROI height  = ratioRows * yGrid
+//   roiCols       ROI width   = ratioCols * xGrid / 2   (one pole per half well)
+//   nRoiPix       number of pixels of one ROI half
+//
+// roiPixList[]  = pixel offsets of the ROI relative to the ROI origin
+//                 (row-major: i * imageWidth + j, i < roiRows, j < roiCols)
+// roiPixOffset[] = absolute offset of the top-left pixel of each well's left
+//                 half; the right half starts roiCols pixels to the right
+// nWellXY[i]    = {x, y} of the ROI origin of well i in image coordinates
+// ---------------------------------------------------------------------------
 bool CMainFrame::InitROIs()
 {
 	//the camera records only the net ROIs
@@ -473,6 +596,7 @@ bool CMainFrame::InitROIs()
 	//imageHeight = m_camera->Height();
 	//imageWidth  = m_camera->Width();
 
+	// imageWidth / imageHeight are the sensor size in pixel
 	ratioRows = parameters.RatioRows();
 	ratioCols = parameters.RatioCols();
 
@@ -480,6 +604,9 @@ bool CMainFrame::InitROIs()
 	xGrid = (int)(((double)imageWidth) / ((double)nColCount - 1 + ratioCols));
 
 	pix2mm = xGrid / xGrid_mm;
+	// one single mm scale for the whole program (the parameter class had a
+	// second, inconsistent definition)
+	pixel_per_mm = pix2mm;
 
 	printf(" imageWidth X imageHeight = %d X %d\n", imageWidth, imageHeight); 
 	printf("      xGrid X yGrid       = %.1f X %.1f\n", xGrid, yGrid);
@@ -490,8 +617,13 @@ bool CMainFrame::InitROIs()
 	//
 	nRoiPix = roiRows * roiCols;
 	//
+	// (re)allocate - InitROIs() can be called again after a recalibration
+	delete[] roiPixList;     roiPixList = NULL;
+	delete[] roiPixOffset;   roiPixOffset = NULL;
+	delete[] roiPixOffsetX;  roiPixOffsetX = NULL;
+	delete[] roiPixOffsetY;  roiPixOffsetY = NULL;
+	//
 	roiPixList = new int[nRoiPix];                //array of roiPix
-	roiXpos = new int[nRoiPix];
 	//
 	printf("roiRows   X roiCols   = %d X %d\n", roiRows, roiCols);
 	printf("nRowCount X nColCount = %d X %d\n", nRowCount, nColCount);
@@ -510,7 +642,6 @@ bool CMainFrame::InitROIs()
 		//xPosR = 0;
 		for (int j = 0; j < roiCols; j++) {
 			roiPixList[k] = i * (int)imageWidth + j;
-			roiXpos[k] = j;
 			k++;
 		}
 	}
@@ -522,10 +653,6 @@ bool CMainFrame::InitROIs()
 	roiPixOffsetX = new int[nColCount];
 	roiPixOffsetY = new int[nRowCount];
 	//
-	RowSumR = new int[nWell*4];
-	wRowSumR = RowSumR + nWell;
-	RowSumL = wRowSumR + nWell;
-	wRowSumL = RowSumL + nWell;
 
 	printf("roiCols X roiRows = %d X %d\n", roiCols, roiRows);
 	// The list should contain the first top left pixel of each ROI
@@ -565,11 +692,20 @@ bool CMainFrame::InitROIs()
 	return true;
 }
 
+// Stops all periodic work, the camera and the illumination.  Safe to call more
+// than once (also used on error paths of InitInstance).
 void CMainFrame::OnClose()
 {
-	//m_camera->AcquisitionStop.Execute();
-	//delete(m_camera);
-	stimulationBoard.setUV(0);	
+	// stop all periodic work before the camera is closed - the old version left
+	// the timers running while the objects were torn down
+	KillTimer(checkFrameTimer);
+	KillTimer(updateScreenTimer);
+	KillTimer(measurementStartTimer);
+	KillTimer(measurementStopTimer);
+
+	bMeasuring = false;
+	StopCamera();
+	stimulationBoard.setUV(0);
 	//SetStimulationBoardStatus(L"b");
 	CFrameWnd::OnClose();
 }
@@ -612,6 +748,16 @@ void myError(HWND hWnd, const char *lpFunction, int dw)
 	
 }
 
+// ---------------------------------------------------------------------------
+// Interactive export (right click / double click = interactive, FALSE = autoSave
+// at the end of a measurement).  Writes, for the given root name:
+//   .csv        raw traces (numbers only, 0.00 = failed measurement)
+//   .xml        the parameters of this run
+//   .stats.xml  per-well statistics
+//   .trace.csv  optional summary (parameters.SaveTraceStats)
+//   .bmp        last frame
+//   .avi         video ring (parameters.SaveVideo), optionally 7z compressed
+// ---------------------------------------------------------------------------
 bool CMainFrame::Save(bool bInteractive)
 {
 	bool bRes = false;
@@ -709,15 +855,15 @@ bool CMainFrame::Save(bool bInteractive)
 				saveTraceStats(outFileTraceStats);
 
 			printf("Write Image to %ls\n", outFileImg);
-#ifndef MY_NO_pylon
-			m_image.Save(ImageFileFormat_Bmp, ((CStringA)outFileImg).GetString());
-			m_image.Release();
-#endif   
-			if (parameters.UseDb()) {
-				printf("Push Trace of to Db %ls - %ls\n", expName, meaName);
-				//saveTracesDb();
+			// Save from a local image object.  The old code called
+			// m_image.Release() here, which left the live display and the next
+			// analysis without a buffer (crash when saving during a measurement).
+			if (m_ptrGrabResult.IsValid() && m_ptrGrabResult->GrabSucceeded()) {
+				CPylonImage imgOut;
+				imgOut.AttachGrabResultBuffer(m_ptrGrabResult);
+				imgOut.Save(ImageFileFormat_Bmp, ((CStringA)outFileImg).GetString());
+				imgOut.Release();
 			}
-
 			if (parameters.SaveVideo())
 			{
 				printf("Write Video to %ls\n", outFileVideo);
@@ -737,6 +883,10 @@ bool CMainFrame::Save(bool bInteractive)
 	return bRes;
 }
 
+// ---------------------------------------------------------------------------
+// Compresses the AVI with 7-Zip (C:\Labhub\Import\7za.exe) and optionally
+// deletes the uncompressed file.
+// ---------------------------------------------------------------------------
 bool CMainFrame::compressFile(CString fNameIn, bool bKeepSource) {
 
 	char mySHPARA[400];
@@ -773,8 +923,11 @@ bool CMainFrame::compressFile(CString fNameIn, bool bKeepSource) {
 	return true;
 }
 
+// ---------------------------------------------------------------------------
+// Exports the video ring as single BMPs (<root>.<nnnn>.bmp) - useful to inspect
+// a measurement frame by frame.
+// ---------------------------------------------------------------------------
 bool CMainFrame::saveTiffs(CString rootname) {
-#ifndef MY_NO_pylon
 	CString str;
 	int n = 1;
 	if (imageStackNum > imageStackSize) {
@@ -794,12 +947,15 @@ bool CMainFrame::saveTiffs(CString rootname) {
 		m_image.Release();
 		m_imageStack[i].Release();
 	}
-#else
-
-#endif
 	return true;
 }
 
+// ---------------------------------------------------------------------------
+// Exports the video ring (m_imageStack) as AVI.  The pixel format and the image
+// size are read from the camera, the playback rate is the current frame rate.
+// Note: if the analysis limits the real rate, playback is faster than reality -
+// the trace time stamps are the authoritative time base.
+// ---------------------------------------------------------------------------
 bool CMainFrame::saveAvi(CString outfile)
 {
 	// Create an AVI writer object.
@@ -809,7 +965,6 @@ bool CMainFrame::saveAvi(CString outfile)
 
 	GetDiskFreeSpaceExA( CStringA(filePath), &FreeBytesCaller, &TotalBytes, &FreeBytes);
 
-#ifndef MY_NO_pylon
 	CAviWriter aviWriter;
 	// The AVI writer supports the output formats PixelType_Mono8,
 	// PixelType_BGR8packed, and PixelType_BGRA8packed.
@@ -855,28 +1010,51 @@ bool CMainFrame::saveAvi(CString outfile)
 	
 	for (int i = 0; i <= imageStackIndx; i++) 
 		aviWriter.Add(m_imageStack[i]);		
-#else
 
-#endif	
 	return true;
 }
 
+// ---------------------------------------------------------------------------
+// Refreshes the 48 plots: live statistics, auto-scaled Y range, background
+// colour by peak height (or baseline) and an Invalidate() per window.
+// Called every 500 ms from updateScreen() while a measurement runs.
+// ---------------------------------------------------------------------------
 void CMainFrame::drawPlots(){
 	double delta = 0.0;
 	double upper, lower;
-	for (int i = 0; i < nWell; i++) {		
+	for (int i = 0; i < nWell; i++) {
+		// live statistics: they used to be refreshed only when a peak was found,
+		// so RR / FOC / baseline / SNR were frozen between contractions
+		m_Plot[i].m_stats[1].dValue = m_trace[i].getRR();
+		m_Plot[i].m_stats[2].dValue = m_trace[i].getPeak() * 100.0;
+		m_Plot[i].m_stats[3].dValue = (pix2mm > 0.0) ? m_trace[i].getBaseline() / pix2mm : 0.0;
+		m_Plot[i].m_stats[4].dValue = m_trace[i].getSNR();
+
 		delta = m_trace[i].slowTrace.range() * 0.3;
+		if (delta <= 0.0) delta = 1.0;                  // empty or flat trace
 		upper = m_trace[i].slowTrace.MAX() + delta;
 		lower = min(m_trace[i].slowTrace.MIN(), m_trace[i].cutOff) - delta;
+		if (upper <= lower) upper = lower + 1.0;        // never pass a degenerate range to the plot
 		m_Plot[i].SetLYRange(lower, upper);
+
 		if (bColorByTwitch)       //                    Value         Green   Yellow  Red
 			m_Plot[i].m_plotBkColor = numToRGB(m_trace[i].getPeak(), 0.010,   0.008, 0.003);
-		else if (bColorByBase)
+		else if (bColorByBase && pixel_per_mm > 0.0)
 			m_Plot[i].m_plotBkColor = numToRYGYR(m_trace[i].slowTraceAVG()/pixel_per_mm , 3.0, 3.3, 3.9, 4.1, 4.2);
-		
+
+		// Invalidate() only - WM_PAINT is coalesced by the message loop.  The old
+		// UpdateWindow() painted 48 windows synchronously twice per second and
+		// blocked the frame acquisition.
 		m_Plot[i].Invalidate();
-		m_Plot[i].UpdateWindow();
 	}
+}
+
+// small helper: clamps a colour component to a valid 0..255 range
+static long myClamp255(double d)
+{
+	if (d < 0.0) return 0;
+	if (d > 255.0) return 255;
+	return (long)(d + 0.5);
 }
 
 COLORREF CMainFrame::numToRYGYR(double V, double Rl, double Yl, double G, double Yh, double Rh) {
@@ -914,15 +1092,17 @@ COLORREF CMainFrame::numToRYGYR(double V, double Rl, double Yl, double G, double
 	else if (V < Yh) {
 		// green -> yellow
 		// (  0, 255, 0)  -> ( 255, 255,   0)
-		mR = (long)(dMin + dRange * (V - Yh) / (Yh - G));
+		// BUGFIX: the old code used (V - Yh) instead of (V - G), which produced
+		// negative red values (and therefore invalid COLORREFs)
+		mR = (long)((Yh > G) ? (dMin + dRange * (V - G) / (Yh - G)) : dMax);
 		mG = (long)dMax;
 		mB = (long)dMin;
 	}
 	else if (V < Rh) {
-		// green -> yellow
+		// yellow -> red
 		// (  255, 255, 0)  -> ( 255,   0,   0)
 		mR = (long)dMax;
-		mG = (long)(dMin - dRange * (V - Rh) / (Rh - Yh));
+		mG = (long)((Rh > Yh) ? (dMin + dRange * (Rh - V) / (Rh - Yh)) : dMin);
 		mB = (long)dMin;
 	}
 	else {
@@ -931,7 +1111,7 @@ COLORREF CMainFrame::numToRYGYR(double V, double Rl, double Yl, double G, double
 		mG = dMin;
 		mB = dMin;
 	}
-	return mR + (mG << 8) + (mB << 16);
+	return RGB(myClamp255(mR), myClamp255(mG), myClamp255(mB));
 }
 
 COLORREF CMainFrame::numToRYG(double V, double R, double Y, double G) {
@@ -1022,6 +1202,47 @@ void __fastcall CMainFrame::myReCalImgMetrix(RECT &irr)
 //PVnWidth, PVnHeight;
 //double PVdRX, PVdRY;
 }
+// ---------------------------------------------------------------------------
+// Draws the outlines of the 48 ROI pairs (left / right pole window).
+// Nothing is written into the image buffer any more.
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// ROI outline overlay: one rectangle per pole window (left and right half of
+// every well), scaled from image coordinates to the displayed image.
+// ---------------------------------------------------------------------------
+void CMainFrame::drawRoiOverlay(CDC* pdc, int nLeftX, int nTopY, int nXX, int nYY, int nW, int nH)
+{
+	if (pdc == NULL || roiPixOffset == NULL || nW <= 0 || nH <= 0) return;
+
+	double dRX = (double)nXX / (double)nW;
+	double dRY = (double)nYY / (double)nH;
+
+	CBrush brush(RGB(0, 0, 0));
+	CBrush* pOldBrush = pdc->SelectObject(&brush);
+
+	for (int i = 0; i < nWell; i++) {
+		int x0 = nWellXY[i][0];
+		int y0 = nWellXY[i][1];
+
+		CRect r;
+		// left pole window
+		r.SetRect((int)(x0 * dRX + nLeftX), (int)(y0 * dRY + nTopY),
+			(int)((x0 + roiCols) * dRX + nLeftX), (int)((y0 + roiRows) * dRY + nTopY));
+		pdc->FrameRect(&r, &brush);
+		// right pole window
+		r.SetRect((int)((x0 + roiCols) * dRX + nLeftX), (int)(y0 * dRY + nTopY),
+			(int)((x0 + 2 * roiCols) * dRX + nLeftX), (int)((y0 + roiRows) * dRY + nTopY));
+		pdc->FrameRect(&r, &brush);
+	}
+
+	pdc->SelectObject(pOldBrush);
+}
+
+// ---------------------------------------------------------------------------
+// ROI preview (toggled by a left click / the menu).  The live image is blitted
+// into the client area, then the ROI outlines and the pole markers are drawn on
+// top with GDI - the camera buffer itself is never modified.
+// ---------------------------------------------------------------------------
 void CMainFrame::drawROIs(bool bBK)
 {	//bBK = false
 	if(bBK)		// this call is to erase the BK
@@ -1040,36 +1261,11 @@ void CMainFrame::drawROIs(bool bBK)
 		return;
 	}
 
-	uint8_t* pPixImg = (uint8_t *) m_image.GetBuffer();
-	uint8_t* pPix;
-	int lineWidth = 6;
-	//
-	for (int i = 0; i < nWell; i++) {
-		for (int k = 0; k < lineWidth; k++) {
-			for (int j = 0; j < roiCols; j++){
-				// horizontal line above
-				pPix = pPixImg + roiPixOffset[i] + roiPixList[j] + k * imageWidth - 1;
-				*pPix = 255;
-				pPix = pPix += roiCols;
-				*pPix = 255;
-				// horizontal line below
-				pPix = pPixImg + roiPixOffset[i] + roiPixList[nRoiPix - roiCols + j] + (k - lineWidth + 1) * imageWidth - 1;
-				*pPix = 255;
-				pPix = pPix += roiCols;
-				*pPix = 255;
-			}
-			for (int j = 0; j < roiRows; j++) {
-				//vertical line width=3
-				pPix = pPixImg + roiPixOffset[i] + roiCols + j * imageWidth - 1 + k;
-				*pPix = 255;
-			}
-		}
-	}
-	//	
-	//#ifdef _DEBUG h_RoiPreview->SetImage(m_image); 
-	//#endif
-	//Pylon::DisplayImage(1, ptrGrabResult);:(1, ptrGrabResult);
-	//
+	// ---------------------------------------------------------------------
+	// ROI outlines are drawn with GDI (see drawRoiOverlay below) instead of
+	// writing 255 into the camera buffer.  The old version modified the image
+	// that was analysed and saved, which tied the result to the display.
+	// ---------------------------------------------------------------------
 	const bool bStrech = true;
 	const bool bFill = true;
 	const int nLeftX = 3; // 5
@@ -1109,6 +1305,12 @@ void CMainFrame::drawROIs(bool bBK)
 	else
 		pdc->BitBlt(nLeftX, nTopY, nWidth, nHeight, &pdcM, 0, 0, SRCCOPY);
 	//
+	// ROI outlines (drawn, not burned into the image)
+	if (bStrech)
+		drawRoiOverlay(pdc, nLeftX, nTopY, nXX, nYY, nWidth, nHeight);
+	else
+		drawRoiOverlay(pdc, nLeftX, nTopY, nWidth, nHeight, nWidth, nHeight);
+	//
 
 	//InvalidateRect(NULL, FALSE);
 	pdcM.SelectObject(hOld); // recover/replace, this step is for deleting pdcM using
@@ -1121,12 +1323,6 @@ void CMainFrame::drawROIs(bool bBK)
 			myDrawTag(pdc->m_hDC, nLeftX, nTopY, nWidth, nHeight, nWidth, nHeight);
 	}
 	ReleaseDC(pdc);
-
-#ifndef MY_NO_pylon
-
-	//m_image.Release();    // maybe we also do not this line
-
-#endif
 
 }
 
@@ -1197,6 +1393,12 @@ void __fastcall myCycle_XY(HDC hdc, const double dX, const double dY, const MY_d
 	Polyline(hdc, sP1, MY_CYC_P13);
 }
 
+// ---------------------------------------------------------------------------
+// Draws the detected pole positions (12-gon markers) and, when enabled, the
+// coloured boxes of the MED2 detection area.
+//   nLeftX/nTopY  position of the image in the client area
+//   nXX/nYY       size of the displayed image, nW/nH size of the image in pixel
+// ---------------------------------------------------------------------------
 void __fastcall CMainFrame::myDrawTag(HDC hdc, int nLeftX, int nTopY, int nXX, int nYY, int nW, int nH)
 {
 	double dRX = (double)nXX / nW;
@@ -1248,6 +1450,22 @@ inline double mySquare(const double d) {
 	return d * d;
 }
 
+// ---------------------------------------------------------------------------
+// Measures the 48 pole distances of the current image.
+//
+//   MED2 (mskEHM & MY_NEW_METHOD_MASK, default):
+//       eFit->myANA_48() fits an asymmetric 2-D Gaussian to each of the 96 pole
+//       windows (8 threads, my48WellFF_vF.dll) and returns 48 distances in
+//       pixel.  Requires a successful calibration (myCal_1()).
+//   MED1 (fallback):
+//       myGetImgXY_iW() twice per well (left/right half) -> weighted centroid of
+//       the brightest pixUse% pixels; the distance is the Euclidean distance of
+//       the two centroids in pixel.
+//
+// A pole that cannot be measured yields 0.0.  The value is stored in the raw
+// trace (the .csv stays numeric, 0.0 = failed) but flagged invalid so it never
+// creates a phantom contraction.
+// ---------------------------------------------------------------------------
 double CMainFrame::calcDistanceP()
 {
 	const unsigned char* pPixImg = (unsigned char*)m_image.GetBuffer();	
@@ -1256,20 +1474,25 @@ double CMainFrame::calcDistanceP()
 
 	if ((mskEHM & MY_NEW_METHOD_MASK) != 0 && eFit->isINIT_OK())  // method 2, new method
 	{
-		double dOut[48];	
+		// BUGFIX: dOut was uninitialised; if myANA_48() returns 0 (frame not
+		// analysed, e.g. out of memory) the loop below wrote garbage distances.
+		double dOut[48] = { 0.0 };
 		int nIDC;
 		if (bRawXY)
 		{
-			myOBJ48_Tag *pFrame;
+			myOBJ48_Tag *pFrame = NULL;
 			nIDC = eFit->myANA_48(pPixImg, dOut, false, &pFrame, MY_NO_DEL_ANA);
-			eFit->myGetRaw(pFrame, (double *)dWellPoleXY);
+			if (nIDC > 0 && pFrame != NULL)
+				eFit->myGetRaw(pFrame, (double *)dWellPoleXY);
 		}
 		else{
 			nIDC = eFit->myANA_48(pPixImg, dOut);
 		}
 		double dT = m_time.get();
-		for (int i = 0; i < nWell; i++) {	
-			m_trace[i].put(dOut[i], dT);
+		for (int i = 0; i < nWell; i++) {
+			// 0.0 == failed measurement; it is stored in the .csv but flagged
+			// as invalid so that it can never create a phantom contraction
+			m_trace[i].put(dOut[i], dT, dOut[i] > 0.0);
 		}
 
 		mskEHM |= MY_NEW_METHOD_DOING;
@@ -1293,25 +1516,12 @@ double CMainFrame::calcDistanceP()
 			}
 			double dist = (unTHL < pixThresh) ? 0.0 : sqrt(mySquare(dXR + roiCols - dXL) + mySquare(dYR - dYL));
 			//printf("dist %.1f XYL=(%.1f, %.1f) XYR=(%.1f, %.1f).\n", dist, dXL, dYL, dXR, dYR); 
-			m_trace[i].put(dist, dT);
-			// following is to replace the pixel under th with 0, when display is trigged, we use
-			const unsigned char* pPixImg0 = pPixImg + roiPixOffset[i];
-			for (int j = 0; j < nRoiPix; j++) {
-				//
-				const unsigned char* pPix = pPixImg0 + roiPixList[j];
-				if (*pPix < unTHL) {
-					*((unsigned char*)pPix) = 0;
-				}
-				pPix += roiCols;
-				if (*pPix < unTHR) {
-					*((unsigned char*)pPix) = 0;
-				}
-			}
+			// BUGFIX: the old code overwrote the camera buffer here (it cast the
+			// const image pointer to non-const) to blank the background for the
+			// display.  That changed the data that was analysed and saved.
+			m_trace[i].put(dist, dT, dist > 0.0);
 		}
 		mskEHM &= ~MY_NEW_METHOD_DOING;
-		//double dNow = (double)(clock()) / (double)CLOCKS_PER_SEC * 1000;
-		//printf("Calc Distances took %G ms \n", dNow - dStart);
-		//return tStop - dStart;
 	}
 
 	if (bRawXY)
@@ -1348,6 +1558,20 @@ void __fastcall CMainFrame::myNewMethodDSPCheck(void)
 	}
 
 }
+// ---------------------------------------------------------------------------
+// MED1 pole centre: intensity weighted centroid of the brightest pixels of one
+// ROI half.
+//
+// n is the number of pixels taken from the top of the histogram (pixUse% of the
+// ROI).  Walking the 256 bins downwards until n pixels are collected gives the
+// intensity threshold ucTH; every pixel at or above it contributes to the
+// centroid, weighted with its intensity.  Because 2-5 % of a 12 mm^2 ROI already
+// excludes the background, no explicit background subtraction is needed.
+//
+// pMEM   points at the left (or right) half of the ROI of well iW
+// dX, dY returns the centroid relative to the ROI origin [px]
+// return value is the threshold ucTH, used by the caller as a validity gate
+// ---------------------------------------------------------------------------
 unsigned char __fastcall CMainFrame::myGetImgXY_iW(const unsigned char* pMEM, const int iW, const int n, double& dX, double& dY)
 {
 	int xBin[256] = { 0 };
@@ -1405,157 +1629,77 @@ long long int CMainFrame::calcImageSum()
 	return Sum;
 }
 
-double CMainFrame::calcDistance()
-{
-	//
-	//double dStart = (double)(clock()) / (double)CLOCKS_PER_SEC * 1000;
-	double dist=0.0;
-	bool bOK;
-	//
-	uint8_t* pPixImg = (uint8_t*)m_image.GetBuffer();
-	const unsigned char* pPix;
-	//
-	uint64_t nPixL, nPixR;
-	double rowSumL, rowSumR, wRowSumL, wRowSumR;
-	//
-	for (int i = 0; i < nWell; i++) {
-		rowSumL  = 0.0;
-		rowSumR  = 0.0;
-		wRowSumL = 0.0;
-		wRowSumR = 0.0;
-		//
-		nPixL = 0;
-		nPixR = 0;
-		
-		double minPix = 0.01; // At least 1% of the pixels should be above threshold
-		//
-		for (int j = 0; j < nRoiPix; j++) {
-			//
-			pPix = pPixImg + roiPixOffset[i] + roiPixList[j];
-			int dd;
-			if ((dd = ((int)*pPix - (int)pixThresh)) > 0) {				//if (*pPix > pixThresh){
-				rowSumL  += dd; //rowSumL++;
-				wRowSumL += (double) roiXpos[j] * dd;
-				nPixL++;
-			}
-			else {
-				*((unsigned char*)pPix) = 0;  //make pixel black on screen
-			}
-			//
-			pPix += roiCols;
-			//
-			if ((dd = ((int)*pPix - (int)pixThresh)) > 0) {				//if (*pPix > pixThresh){
-				rowSumR  += dd; //rowSumR++;
-				wRowSumR += (double)roiXpos[j] * dd;
-				nPixR++;
-			}
-			else {
-				*((unsigned char*)pPix) = 0;//make pixel black on screen
-			}
-		}
-		//
-		bOK = (nPixL > nRoiPix * minPix && nPixR > nRoiPix * minPix);
-		dist = (bOK) ? (double) wRowSumR / rowSumR + roiCols - (double) wRowSumL / rowSumL : 0.0;
-		//
-		m_trace[i].put(dist, timestamp);
-	}
-	
-	return 0.0;
-}
-
+// ---------------------------------------------------------------------------
+// Writes the raw distance traces as CSV: one row per frame, one column per well
+// in the order A1..A8? no - the well order of InitROIs() (row A..H, column 1..6).
+//
+//   column 0        time in s, relative to the first written sample
+//   column 1..48    distance in pixel, 0.00 = failed measurement
+//
+// No header line: the file is read numerically by the database parser.  saveTime
+// limits the export to the last saveTime seconds (saveTime < 0 exports all).
+// ---------------------------------------------------------------------------
 void CMainFrame::writeTraces(CString fName){
 	CStringA safName = fName;
 	const char* sfName = safName;
 	//
 	printf("Write Traces to %s, save last %.1f seconds\n", sfName, saveTime);
 	//
+	if (m_trace == NULL || m_time.NELE() < 1) {
+		printf("writeTraces: no data\n");
+		return;
+	}
+	//
+	if (m_time.NELE() != m_trace[0].rawTrace.NELE()) {
+		// keep the file free of text, just report the problem
+		printf("writeTraces ERROR: size of time (%d) and trace (%d) differ\n",
+			m_time.NELE(), m_trace[0].rawTrace.NELE());
+		return;
+	}
+
 	FILE* pFile = NULL;
-	while (1) {
-		if (fopen_s(&pFile, sfName, "w") != 0) //pFile = fopen( (CStringA) fName, "w");
-		{
-			MessageBox(L"Failed to open ", fName, MB_OK); break;
-		}
+	if (fopen_s(&pFile, sfName, "w") != 0 || pFile == NULL) {
+		MessageBox(L"Failed to open ", fName, MB_OK);
+		return;
+	}
 
-		if (pFile == NULL) {
-			MessageBox(L"Failed to open ", fName, MB_OK); break;
-		}
-		//
-		if (m_time.NELE() != m_trace[0].rawTrace.NELE()) {
-			MessageBox(L"ERROR, Size of Time and Trace not Equal", L"ERROR"); break;
-		}
-		//double firstTime = timestamp - measurementDuration;
-		double firstTime = m_time.getFirst();
-		double lastTime = m_time.getLast();
-		double timeRange = m_time.getLast() - m_time.getFirst();
-
-		double startTime = 0.0;
-		//
-		if (saveTime < 0) {  //means saveAll;
-			startTime = m_time.getFirst();
-		}
-		else if (saveTime < timeRange) {
-			startTime = m_time.getLast() - saveTime;
+	double lastTime  = m_time.getLast();
+	double firstTime = m_time.getFirst();
+	double timeRange = lastTime - firstTime;
+	double startTime = firstTime;
+	//
+	// saveTime < 0 means "save everything"
+	if (saveTime >= 0.0) {
+		if (saveTime < timeRange) {
+			startTime = lastTime - saveTime;
 		}
 		else {
-			CString str;
-			str.Format(L"ERROR, Can only Save %12.4f of %12.4f seconds", timeRange, saveTime);
-			MessageBox(str, L"ERROR");
-			startTime = m_time.getFirst();
+			printf("writeTraces: can only save %12.4f of %12.4f seconds\n", timeRange, saveTime);
 		}
-
-		//
-		double time_ = 0.0;
-		int idx;
-		int curIdx = m_time.index();
-
-		if (m_time.NELE() > m_time.size())
-		{
-			for (idx = curIdx + 1; idx < m_time.size(); idx++)
-			{
-				if (m_time.buf_[idx] >= startTime) {
-					//
-					fprintf(pFile, "%12.4f", m_time.buf_[idx] - startTime);
-					//
-					for (int i = 0; i < nWell; i++)
-						fprintf(pFile, ", %8.2f", m_trace[i].rawTrace.buf_[idx]);
-					//
-					fprintf(pFile, "\n");
-				}
-			}
-		}
-		//	
-		for (idx = 0; idx < curIdx; idx++)
-		{
-			//time_ = m_time.buf_[idx];
-			if (m_time.buf_[idx] >= startTime) {
-				//
-				fprintf(pFile, "%12.4f", m_time.buf_[idx] - startTime);
-				//
-				for (int i = 0; i < nWell; i++)
-					fprintf(pFile, ", %8.2f", m_trace[i].rawTrace.buf_[idx]);
-				//
-				fprintf(pFile, "\n");
-			}
-		}
-		break;
 	}
-	if (pFile != NULL)
-		fclose(pFile);
+
+	// Chronological output (oldest -> newest sample).  The old version wrote
+	// two loops around the ring index and skipped the newest sample when the
+	// measurement was shorter than the ring buffer.
+	const int nBuf   = m_time.size();
+	const int nVal   = m_time.NVAL();
+	const int nFirst = m_time.firstEle();
+	for (int n = 0; n < nVal; n++) {
+		int idx = (nFirst + n) % nBuf;
+		double t = m_time.buf_[idx];
+		if (t < startTime) continue;
+		fprintf(pFile, "%12.4f", t - startTime);
+		for (int i = 0; i < nWell; i++)
+			fprintf(pFile, ", %8.2f", m_trace[i].rawTrace.buf_[idx]);
+		fprintf(pFile, "\n");
+	}
+	//
+	fclose(pFile);
 	//
 	printf("Done writing Traces\n");
 }
 
-void CMainFrame::saveTracesDb() {
-	//
-	//unsigned idMea = Db.getMeasurementId(expName, meaName, true);
 
-
-	//
-	for (int i = 0; i < nWell; i++) {
-		//fprintf(pFile, "%.0f, %8.3f, %8.3f, %8.3f, %8.3f, %.0f\n", (long)1.0 + i, m_trace[i].slowTrace.AVG(), m_trace[i].slowTrace.DEV(), m_trace[i].slowTrace.MIN(), m_trace[i].slowTrace.MAX(), (long)m_trace[i].getPeakN());
-	}
-	
-}
 
 
 
@@ -1585,6 +1729,13 @@ void CMainFrame::saveTraceStats(CString fName)
 }
 
 
+// ---------------------------------------------------------------------------
+// Per-well statistics as XML (<measurement>.stats.xml).
+//
+// All values are in pixel unless stated otherwise; peak values are relative to
+// the baseline (0..1).  nFail counts the samples with distance 0.0, i.e. frames
+// in which at least one pole could not be measured.
+// ---------------------------------------------------------------------------
 void CMainFrame::writeStats(CString fName){
 	//printf("writeStats to %s\n", (CStringA)  fName);
 	Xml Xml(fName);
@@ -1616,9 +1767,11 @@ void CMainFrame::writeStats(CString fName){
 
 		Xml.print(L"pixThreshL", L"%.0f", pPixThreshL[i], CString("Threshold ROI left Pole"));
 		Xml.print(L"pixThreshR", L"%.0f", pPixThreshR[i], L"Threshold ROI right Pole");
+		// nFail counts the samples with distance 0.0 (failed measurement)
+		Xml.print(L"nFail",      L"%.0f", (double)m_trace[i].getFailN(), L"Failed measurements (dist == 0)");
 		//write Mean Baseline as slowTrace.MAX
-		Xml.print(L"baseline",   L"%.3f", m_trace[i].getBaseline());
-		Xml.print(L"noise",      L"%.3f", sqrt(m_trace[i].getNoiseAvg()));
+		Xml.print(L"baseline",   L"%.3f", m_trace[i].getBaseline(), L"distance in pixel");
+		Xml.print(L"noise",      L"%.3f", sqrt(m_trace[i].getNoiseAvg()), L"sigma in pixel");
 
 		
 		Xml.print(L"traceN",          L"%.0f", m_trace[i].slowTrace.NVAL());
@@ -1637,6 +1790,13 @@ void CMainFrame::writeStats(CString fName){
 }
 
 
+// ---------------------------------------------------------------------------
+// Peak detection for all wells.
+//
+// A contraction *shortens* the pole distance, so a peak is a local *minimum* of
+// the filtered distance (see trace::findPeak()).  When a peak is accepted the
+// plot gets its timing/height markers.
+// ---------------------------------------------------------------------------
 void CMainFrame::findPeaks()
 {
 	//
@@ -1655,6 +1815,11 @@ void CMainFrame::findPeaks()
 	}
 }
 
+// ---------------------------------------------------------------------------
+// Initialises the Arduino stimulation board: finds the COM port, identifies the
+// device by its name ("LightStimulator"), switches the stimulation off and sets
+// the optional stimulation interval (RR).
+// ---------------------------------------------------------------------------
 bool CMainFrame::InitStimulationBoard()
 {
 	bool bOK = false;
@@ -1703,7 +1868,7 @@ bool CMainFrame::InitStimulationBoard()
 			if (Sum_On < 1 || IO_ratio < 0.8)
 			{
 				wchar_t buffer[256];
-				swprintf_s(buffer, 256, L"Sum Off %d On %d ratio %f\ncheck %s", Sum_Off, Sum_On, IO_ratio, parameters.ExportPath());
+				swprintf_s(buffer, 256, L"Sum Off %lld On %lld ratio %f\ncheck %ls", Sum_Off, Sum_On, IO_ratio, parameters.ExportPath().operator LPCWSTR());
 				MessageBoxW(buffer, L"Failed to test UV Light", MB_OK | MB_ICONWARNING);
 				bOK = false;
 			}
@@ -1721,31 +1886,14 @@ bool CMainFrame::InitStimulationBoard()
 	return bOK;
 }
 
-bool CMainFrame::InitDb()
-{
-#ifdef USE_DB
-	Db.connect();	
-#endif
-	return true;
-}
 
-bool CMainFrame::InitStream()
-{
-	bool bReturn = true;
-	bCameraEvent = false;
 
-	parameters.ImageBuffer(1); // 4G
-	parameters.FrameRate(50);
-	//imageWidth = mFF2->GetWidth();
-	//imageHeight = mFF2->GetHeight();
-
-	timestamp = 0;
-	cameraClock = 1;
-
-	return 1;
-
-}
-
+// ---------------------------------------------------------------------------
+// Parses  *.sln  build configuration helper? no - this is the camera setup.
+// ---------------------------------------------------------------------------
+// Finds the pylon transport layer and at least one device.  Asks the user to
+// plug the camera in and retries.
+// ---------------------------------------------------------------------------
 CTlFactory * CMainFrame::InitTransportLayer() {
 	bool bReturn = false;
 	CTlFactory* tlFactory;
@@ -1772,24 +1920,44 @@ CTlFactory * CMainFrame::InitTransportLayer() {
 
 
 
+// ---------------------------------------------------------------------------
+// One-time camera setup.  Order matters for some nodes (offsets/width/height):
+//   device detection -> open -> binning -> buffers -> frame rate -> timestamps
+//   -> gain/exposure/pixel format -> colour balance -> flash line -> ROI
+//
+// Width/Height/Offset are limited to the sensor size; the camera may round the
+// offsets to its increment.  cameraClock is the tick frequency of the camera
+// timestamps (was assumed to be 1 GHz before) and is needed by analyzeFrame().
+// Returns FALSE if no device could be created.
+// ---------------------------------------------------------------------------
 bool CMainFrame::InitCamera()
 {
 	bool bReturn = false;
-	CTlFactory* tlFactory;
+	CTlFactory* tlFactory = NULL;
 	
 	printf("Initialize Transport Layer\n");
 
 	try {
 		tlFactory = InitTransportLayer();
 	}
-	catch (std::exception ex) {
-		wchar_t wStr[100];
-		mbstowcs(wStr, ex.what(), 99);
-		MessageBox(wStr, L"failed");
+	catch (const std::exception &ex) {
+		printf("InitTransportLayer failed: %s\n", ex.what());
+	}
+	if (tlFactory == NULL) {
+		printf("InitCamera: no transport layer\n");
+		return false;
 	}
 
-	Pylon::CDeviceInfo m_info;
-	m_camera = new Pylon::CBaslerUsbInstantCamera(tlFactory->CreateFirstDevice(m_info));
+	Pylon::CDeviceInfo info;
+	try {
+		m_camera = new Pylon::CBaslerUsbInstantCamera(tlFactory->CreateFirstDevice(info));
+	}
+	catch (const std::exception &ex) {
+		printf("CreateFirstDevice failed: %s\n", ex.what());
+		m_camera = NULL;
+		return false;
+	}
+	if (m_camera == NULL) return false;
 
 	//SetGenICamLogConfig(getenv("TMP"));
 
@@ -1837,15 +2005,34 @@ bool CMainFrame::InitCamera()
 			MessageBox(wStr, L"Binning failed");
 		}
 	}
-	m_camera->MaxNumBuffer.SetValue(parameters.ImageBuffer());
-	parameters.ImageBuffer(m_camera->MaxNumBuffer.GetValue());
+	// Grab buffer depth: independent of the video ring.  At least 10 frames so
+	// that a slow analysis does not immediately drop frames.
+	int nMaxBuf = parameters.ImageBuffer();
+	if (nMaxBuf < 10) nMaxBuf = 10;
+	if (nMaxBuf > 200) nMaxBuf = 200;
+	m_camera->MaxNumBuffer.SetValue(nMaxBuf);
+
+	// number of frames kept for the video recording (see addFrameBuffer())
 	imageStackSize = parameters.ImageBuffer();
+	if (imageStackSize < 1 || imageStackSize > 5000) imageStackSize = 1;
+
+	// timestamp tick frequency of the camera (the old code assumed 1 GHz)
+	try {
+		cameraClock = (uint64_t)m_camera->TimestampTickFrequency.GetValue();
+	}
+	catch (...) {
+		cameraClock = parameters.CameraClock();
+	}
+	if (cameraClock == 0) cameraClock = parameters.CameraClock();
+	parameters.CameraClock((int)cameraClock);
+
 	m_camera->AcquisitionFrameRateEnable.SetValue(true);
 	m_camera->AcquisitionFrameRate.SetValue(parameters.FrameRate());
 	parameters.FrameRate(m_camera->AcquisitionFrameRate.GetValue());
 	//
 	printf(" FPS      is      : %.1f\n", parameters.FrameRate());
 	printf(" MaxNumBuffer     :  %d\n", m_camera->MaxNumBuffer.GetValue());
+	printf(" CameraClock      : %llu\n", (unsigned long long)cameraClock);
 
 	//cout << "MaxNumBuffer  : " <<  m_camera->MaxNumBuffer.SetValue(c_countOfImagesToGrab);
 
@@ -1961,8 +2148,8 @@ bool CMainFrame::InitCamera()
 	//start acquisition thread	
 	//m_camera->RetrieveResult(5000, m_ptrGrabResult, TimeoutHandling_Return);
 	m_image.AttachGrabResultBuffer(m_ptrGrabResult);
+	if (cameraClock == 0) cameraClock = parameters.CameraClock();
 	timestamp = (double)m_ptrGrabResult->GetTimeStamp() / (double)cameraClock;
-	cameraClock = parameters.CameraClock();
 	//vTimer2 = vTimer2_TICK;	//
 	// Determine the sensor readout time under the current settings
 	double d = m_camera->SensorReadoutTime.GetValue();
@@ -1982,6 +2169,10 @@ bool CMainFrame::InitCamera()
 	return bReturn;
 }
 
+// ---------------------------------------------------------------------------
+// Creates the 48 plot windows (8 rows x 6 columns) and configures their series.
+// The windows are repositioned by OnSize() when the frame is resized.
+// ---------------------------------------------------------------------------
 bool CMainFrame::InitPlots()
 {
 	CRect Rect0;
@@ -2005,6 +2196,7 @@ bool CMainFrame::InitPlots()
 	double maxY = 150;
 	nWell = nRowCount*nColCount;
 	
+	delete[] m_Plot;                 // do not leak a second plot array
 	m_Plot = new myPlot[nWell];
 
 	for (int i = 0; i < nWell; i++)
@@ -2074,6 +2266,9 @@ bool CMainFrame::InitPlots()
 	return true;
 }
 
+// ---------------------------------------------------------------------------
+// Clears the time base and all traces (start of a measurement).
+// ---------------------------------------------------------------------------
 bool CMainFrame::resetBuffer()
 {
 	m_time.reset();
@@ -2085,11 +2280,17 @@ bool CMainFrame::resetBuffer()
 	return true;
 }
 
+// ---------------------------------------------------------------------------
+// Allocates the 48 traces and sizes their ring buffers from the frame rate:
+//   fastTrace 0.33 s   slowTrace 10 s   rawTrace 1 h   lowPass 3 samples
+// Must be called after InitCamera() (the buffer sizes depend on the real fps).
+// ---------------------------------------------------------------------------
 bool CMainFrame::InitBuffer()
 {
 	//double fps = m_camera->AcquisitionFrameRate.GetValue();
 	double fps = parameters.FrameRate();
 	
+	delete[] m_trace;                // do not leak a second trace array
 	m_trace = new trace[nWell];
 	//printf("InitBuffer: FPS %.1f fastTrace %.1f slowTrace %.1f allTrace %.1f\n", fps, fastTrace*fps, slowTrace*fps, allTrace*fps);
 	//
@@ -2133,16 +2334,22 @@ VOID CALLBACK myUpdateScreen(HWND hwnd, UINT message, unsigned long long idTimer
 	theApp.pMainFrame->updateScreen();
 }
 
+// ---------------------------------------------------------------------------
+// Screen refresh (2 Hz): redraw the plots during a measurement or the ROI
+// preview between measurements, update the live statistics and the title bar.
+// ---------------------------------------------------------------------------
 void CMainFrame::updateScreen()
 {
-	currTime = (double)clock() / CLOCKS_PER_SEC;
+	currTime = myNowSec();
 	CString str;
 	//
 	if (bMeasuring && !bDrawROIs)
 	{
 		drawPlots();
-		str.Format(L"FOC48: Measurement %d/%d for %8.1f sec of %8.1f sec. Frame %d fps %.1f bDrawRoi %d",
-			iMeasurement, nMeasurement, currTime - measurementStartTime, measurementDuration, m_time.NELE(), m_time.NELE() / (currTime - measurementStartTime), bDrawROIs);
+		double dDur = currTime - measurementStartTime;
+		double fps = (dDur > 0.001) ? m_time.NELE() / dDur : 0.0;
+		str.Format(L"FOC48: Measurement %d/%d for %8.1f sec of %8.1f sec. Frame %d fps %.1f timeouts %d bDrawRoi %d",
+			iMeasurement, nMeasurement, dDur, measurementDuration, m_time.NELE(), fps, nFrameTimeouts, bDrawROIs);
 	} else if (bGrabbing && bDrawROIs){
 		drawROIs();
 	    str.Format(L"Next Measurement %d/%d of %8.1f starts in %8.1f sec", iMeasurement, nMeasurement, measurementDuration, measurementStartTime - currTime);
@@ -2159,6 +2366,10 @@ void CMainFrame::updateScreen()
 	SetWindowText(str);
 }
 
+// ---------------------------------------------------------------------------
+// Copies the parameters from the XML file into the frame (buffer sizes, timers,
+// thresholds, save options) and applies the saved menu state.
+// ---------------------------------------------------------------------------
 void CMainFrame::importParameters()
 {
 	bSimulate           = parameters.Simulate();
@@ -2190,74 +2401,76 @@ void CMainFrame::importParameters()
 
 	myPreSetMenu(parameters.get_mySet_mskEHM());
 
-#ifdef USE_DB
-	Db.host.host = parameters.DbHost();   //url or IP to Database
-	Db.host.port = parameters.DbPort();   //database Port e.g. 3306
-	Db.host.name = parameters.DbName();   //database Name e.g. contractionDb
-	Db.host.user = parameters.DbUser();   //database Username with write priviledges tp forces table
-	Db.host.pass = parameters.DbPass();   //database password, TDO: store secretely:)
-#endif
 }
 
 int nFF = 0;
 int nSS = 0;
-// on return, nSSx is the current us
-// when both input is 0, will init the out as 0
-// otherwise, return the delta time in us
-int __fastcall myTimePass_us(int &nSSx, const int nFFx)
+// delta time in ms since the previous call (monotonic 64 bit clock)
+long long __fastcall myTimePass_ms(long long &llLast)
 {
-	std::chrono::system_clock::time_point aNow = std::chrono::system_clock::now();
-	long long aa = aNow.time_since_epoch().count();	// 0.1 us as a count
-	int n = aa & 0x0fffffff;
-
-	//SYSTEMTIME st;
-	//GetSystemTime(&st); //GetLocalTime(&lt);
-	//int n = st.wSecond;
-	//n = n * 1000 + st.wMilliseconds;
-	int dn;
-	if (nSSx == 0 && nFFx == 0){
-		dn = 0;
-	}
-	else{
-		dn = n;
-		if (nSSx > n){
-			dn += 0x10000000;	//dn = n + 60 * 1000;
-		}
-		dn -= nSSx;
-	}
-	nSSx = n;
+	using namespace std::chrono;
+	long long now = (long long)duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+	long long dn = (llLast == 0) ? 0 : (now - llLast);
+	llLast = now;
 	return dn;
 }
 
-VOID CALLBACK myCheckFrame(HWND hwnd, UINT message, unsigned long long idTimer, DWORD dwTime)
+// ---------------------------------------------------------------------------
+// Frame polling, called by the checkFrameTimer (every checkFrameInterval ms).
+// Retrieves at most one frame, runs the analysis and updates two status panes
+// (frame interval in ms, frame counter with '*' when no frame was available).
+//
+// Note: this runs on the UI thread, so a slow analysis delays repainting.  A
+// 1 s timeout (instead of 5 s) and the exception guard keep the window alive
+// when the camera stalls.
+// ---------------------------------------------------------------------------
+VOID CALLBACK myCheckFrame(HWND hwnd, UINT message, UINT_PTR idTimer, DWORD dwTime)
 {
 	CMainFrame *pMain = dynamic_cast<CMainFrame *>(theApp.m_pMainWnd); if (pMain == NULL)return;	
-	if (pMain->bGrabbing) {
-		int dn = myTimePass_us(nSS, nFF);	// get time passed in us	
-		int nFF_Count = 0;
+	if (!pMain->bGrabbing || pMain->m_camera == NULL) return;
 
+	static long long llLast = 0;
+	long long dn = myTimePass_ms(llLast);	// ms since the previous frame
+	int nFF_Count = 0;
 
-		pMain->m_camera->RetrieveResult(5000, pMain->m_ptrGrabResult, TimeoutHandling_Return);
-		if (pMain->m_ptrGrabResult->GrabSucceeded())
-		{
-			pMain->addFrameBuffer(pMain->m_ptrGrabResult);
-			//theApp.pMainFrame->m_image.AttachGrabResultBuffer(theApp.pMainFrame->m_ptrGrabResult);
-			pMain->analyzeFrame();
-			nFF_Count++;
+	// A timeout or an exception must not leave this loop; the old code blocked
+	// the UI thread for up to 5 s inside RetrieveResult().
+	try {
+		if (pMain->m_camera->RetrieveResult(1000, pMain->m_ptrGrabResult, TimeoutHandling_Return)) {
+			if (pMain->m_ptrGrabResult.IsValid() && pMain->m_ptrGrabResult->GrabSucceeded()) {
+				pMain->addFrameBuffer(pMain->m_ptrGrabResult);
+				pMain->analyzeFrame();
+				nFF_Count++;
+			}
+			else {
+				pMain->nFrameDrops++;
+			}
 		}
-
-		// information
-		wchar_t wStr[16];
-		swprintf_s(wStr, 14, L"%d", dn / 10000); pMain->myShowInStatusBar(wStr, 3); nFF += nFF_Count;
-		swprintf_s(wStr, 14, L"%d%c", nFF, (nFF_Count > 0) ? ' ' : '*');	pMain->myShowInStatusBar(wStr, 2);
 	}
+	catch (const std::exception &ex) {
+		pMain->nFrameTimeouts++;
+		printf("RetrieveResult failed: %s\n", ex.what());
+	}
+
+	// information
+	wchar_t wStr[16];
+	swprintf_s(wStr, 14, L"%d", (int)dn); pMain->myShowInStatusBar(wStr, 3); nFF += nFF_Count;
+	swprintf_s(wStr, 14, L"%d%c", nFF, (nFF_Count > 0) ? ' ' : '*');	pMain->myShowInStatusBar(wStr, 2);
 }
 
 
+// ---------------------------------------------------------------------------
+// Makes the current frame available to the display/saving (m_image) and keeps a
+// ring of the last imageStackSize grab results for the AVI export.
+// Called once per frame from myCheckFrame(), before analyzeFrame().
+// ---------------------------------------------------------------------------
 bool CMainFrame::addFrameBuffer(Pylon::CGrabResultPtr& m_result_ptr)
 {	
 	m_image.AttachGrabResultBuffer(m_result_ptr);
 	myNewMethodPreCheck();
+
+	// imageStackSize comes from the parameter file - never divide by zero
+	if (imageStackSize < 1 || imageStackSize > 5000) imageStackSize = 1;
 
 	imageStackIndx = imageStackNum % imageStackSize;
 	imageStackNum++;
@@ -2300,15 +2513,15 @@ void CMainFrame::analyzeFrameSimulate()
 	Sleep(5);
 }
 
+// ---------------------------------------------------------------------------
+// Analysis of one frame: time stamp -> distances -> ring buffers -> peaks.
+// Called from myCheckFrame() with the frame already attached to m_image.
+// ---------------------------------------------------------------------------
 void CMainFrame::analyzeFrame()
 {
 	iFrame++;
 	//m_image.AttachGrabResultBuffer(m_ptrGrabResult);
-#ifndef MY_NO_pylon	
 	timestamp = (double) m_ptrGrabResult->GetTimeStamp() / (double) cameraClock;
-#else
-	timestamp = (double)(nFF * 20)*0.001;  // turn to Second
-#endif
 	//
 	m_time.put(timestamp);
 	//
@@ -2327,6 +2540,10 @@ void CMainFrame::analyzeFrame()
 	//m_imageStack[imageStackIndx]=m_ptrGrabResult;	
 }
 
+// ---------------------------------------------------------------------------
+// Pushes the newest values of the six plot series of every well
+//   series 0 raw distance, 1 peaks, 2 cut-off, 3 low pass, 4 slow max, 5 slow min
+// ---------------------------------------------------------------------------
 void CMainFrame::AddData()
 {
 	static BOOL pros = { FALSE };

@@ -1,22 +1,107 @@
-# FOC48
+# FOC48 â€“ 48 well tissue plate analysis
 
-48 Well Analysis Program
+Online analysis of 48-well plates.  A Basler USB3 camera streams video, the
+image is cut into 48 wells with two sub-regions each (the two fluorescent
+poles), the geometric centre of each pole is measured and the distance between
+the two poles of a well is recorded over time.
 
-Installieren der MySQL Biblithek
+```
+camera â”€â”€â–º 48 ROI pairs â”€â”€â–º pole centre (MED1: weighted centroid / MED2: 2-D
+                            asymmetric Gaussian fit inside my48WellFF_vF.dll)
+        â”€â”€â–º distance per well â”€â”€â–º raw trace â”€â”€â–º peak detection
+        â”€â”€â–º <measurement>.csv / .stats.xml / .xml / .bmp / .avi
+```
 
+## Building
 
-Konfigurieren von Visual Studio
-Fügen Sie in Visual Studio unter „Projekt“ > „Eigenschaften“ > „Linker“ > „Allgemein“ > „Zusätzliche Bibliotheksverzeichnisse“ 
+### Requirements
 
-das Verzeichnis „\lib\opt“ (z. B. „C:\Programme (x86)\MySQL\MySQL Connector C++ 1.1.9\lib\opt“) des C++-Connectors hinzu.
+| Component | Needed for | Notes |
+|---|---|---|
+| Visual Studio 2022 (v143) with **MFC for v143** | the GUI | Project: `48well.sln`, configuration **x64** |
+| **Basler pylon 6/7 SDK** | camera access | `PYLON_DEV_DIR` must point at the pylon development folder |
+| `my48WellFF_vF.dll`, `lib/*.lib` | pole fitting (MED2) | already in the repository |
+| 7-Zip (`C:\Labhub\Import\7za.exe`) | optional video compression | see `parameters.CompressVideo` |
 
-Gehen Sie in Visual Studio unter „Projekt“ > „Eigenschaften“ > „C/C++“ > „Allgemein“ > „Zusätzliche Includeverzeichnisse“ wie folgt vor:
-Fügen Sie das Verzeichnis „\include“ des C++-Connectors (z. B. „C:\Programme (x86)\MySQL\MySQL Connector C++ 1.1.9\include“) hinzu.
+> **MySQL is no longer required.**  The database code was removed; a separate
+> lightweight parser reads the `.csv` files and pushes them into the results
+> database.
 
-Fügen Sie das Stammverzeichnis der Boost-Bibliothek hinzu (z. B. „C:\boost_1_64_0“).
-Fügen Sie in Visual Studio unter „Projekt“ > „Eigenschaften“ > „Linker“ > „Eingabe“ > „Zusätzliche Abhängigkeiten“ im Textfeld die Bibliothek > hinzu.
+### Do I need the pylon SDK, or can I use a generic camera driver?
 
-Kopieren Sie die Datei mysqlcppconn.dll aus dem Bibliotheksordner des C++-Connectors in Schritt 3 in dasselbe Verzeichnis wie die ausführbare Datei der Anwendung, oder fügen Sie sie der Umgebungsvariablen hinzu, damit sie von Ihrer Anwendung gefunden werden kann.
+**The pylon SDK is required to compile this program as it stands.**  The source
+uses pylon's C++ API directly, not a generic image-source interface:
 
+* `Pylon::CBaslerUsbInstantCamera`, `CGrabResultPtr`, `CPylonImage`,
+  `CPylonBitmapImage`, `CAviWriter`, `CPylonImageWindow`
+* GenApi node names that are Basler specific: `ShutterMode_GlobalResetRelease`,
+  `LineSelector_Line4`, `LineSource_ExposureActive`, `BalanceRatioSelector`,
+  `ReverseX`, `MaxNumBuffer`, `TimestampTickFrequency`, â€¦
 
-https://dev.mysql.com/doc/connector-cpp/8.0/en/connector-cpp-apps-windows-notes.html
+A generic GenICam/GenTL driver ("henicam" style vendor DLL) or a Hikvision/Huawei
+SDK cannot be dropped in: the class names, the node names and the image/bitmap/
+AVI helpers do not exist there.  The options are:
+
+1. **Install pylon** (free download, works with any Basler camera, and only
+   needed on the build machine) â€“ recommended, no source change.
+2. **Port the camera layer** to GenICam GenTL / the vendor SDK.  That means
+   replacing the camera setup in `CMainFrame::InitCamera()` and the grab calls
+   (`StartCamera`, `StopCamera`, `myCheckFrame`) with an interface such as
+   `ICamera { bool Open(); bool Start(); bool Grab(CGrabResult&); ... }`.
+   Everything else (ROI geometry, fitting, traces, peak detection, file output)
+   is camera independent â€“ see `docs/BUILD.md`.
+3. **Post-processing of recorded video** (analysis without a camera) is planned
+   to be re-implemented as a separate replay source behind the same camera
+   interface.  It is not available in this revision.
+
+### Build with MSBuild (command line)
+
+```bat
+set PYLON_DEV_DIR=C:\Program Files\Basler\pylon 7\Development
+msbuild 48well.sln /p:Configuration=Release /p:Platform=x64
+```
+
+The executable and all required DLLs must be in the same folder
+(`my48WellFF_vF.dll`, the pylon runtime, `mysqlcppconn*.dll` is **gone**).
+
+### Unit tests (no Visual Studio, no pylon needed)
+
+The analysis core (`circular_buffer`, `trace`, peak detection) is free of MFC and
+can be built with any C++17 compiler:
+
+```bat
+cd tests
+g++ -std=c++17 -O2 -I..\include test_core.cpp ..\source\trace.cpp ^
+    ..\source\circular_buffer.cpp -o test_core.exe
+test_core.exe
+```
+
+## Running
+
+```
+FOC48.exe [<parameter file>] [-e <experiment name>]
+```
+
+Without an argument `C:\Labhub\import\myrPlate.xml` is used.  A parameter file
+written by the program itself (see *Save*) contains a `<Parameters>` root and can
+be read back.
+
+## Output files
+
+For every measurement `<root name>.*`:
+
+| File | Content |
+|---|---|
+| `.csv` | numeric only: `time_s, well A1 â€¦ H6` â€“ distances in **pixel**; `0.0` = failed measurement |
+| `.stats.xml` | per well: peaks, RR, baseline, noise, SNR (dB), failed samples |
+| `.xml` | the parameter set used for the measurement |
+| `.bmp` | last frame |
+| `.avi` | video ring (optional, `imageBuffer` frames) |
+
+The `.csv` contains no header line on purpose â€“ values are read numerically and
+`0.0` marks a failed measurement.
+
+## Documentation
+
+* `docs/BUILD.md` â€“ detailed build / porting notes
+* `docs/CHANGELOG-review.md` â€“ list of the defects fixed in this revision

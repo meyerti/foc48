@@ -184,9 +184,8 @@ void __fastcall myOBJXs::ReMoveFirst(void)
 //---------------------------------------------------------------------------
 
 
-#define MY_WELL_COUNT	48	// this value defines the lock number and thread looking number
+#define MY_WELL_COUNT	48	// number of wells
 
-myMutex mxWell[MY_WELL_COUNT];
 myMutex mxUpdate;
 myMutex myThreadFit;
 int nHaveDone;
@@ -373,11 +372,16 @@ void __fastcall myEHM_FIT::FF48(const int nTID, volatile char *cThreadWork, cons
 	sMY_FIT_GL_MEM *sGL = (sMY_FIT_GL_MEM *)(lm.pdIn_XX[4]);
 	//volatile char *cThreadWork = sFrames.sOBJ_Last->nTID;
 
-	for (int i = 0; i < 48; i++){
-		if (mxWell[i].try_lock() == false)continue;
-		if (cThreadWork[i] != 0){
-			mxWell[i].unlock();	continue;
-		}
+	// Each of the nThreadCount worker threads owns a fixed subset of the 48
+	// wells (stride).  Every well is therefore processed exactly once per frame.
+	// The old try_lock() loop silently skipped wells under lock contention, and
+	// nState could then never reach 48 (myGetANA() waited forever).
+	int nThreads = nThreadCount;
+	if (nThreads < 1) nThreads = 1;
+
+	for (int i = nTID - 1; i < 48; i += nThreads){
+		if (cThreadWork[i] != 0)
+			continue;                       // already done in this frame
 		cThreadWork[i] = -nTID;
 
 		// i is 0-based well ID
@@ -451,7 +455,6 @@ void __fastcall myEHM_FIT::FF48(const int nTID, volatile char *cThreadWork, cons
 		pOutDD[i] = myDD(nXXYY[i][4] + dd1, nXXYY[i][5] + nXXYY[i][2], nXXYY[i][6] + pFitAEOut1[11], nXXYY[i][7] + nXXYY[i][3]);
 
 		cThreadWork[i] = nTID;
-		mxWell[i].unlock();
 	}
 }
 
@@ -581,13 +584,13 @@ void * myMT_Fit_EX(uMY_INFO_DATA *pI, int *nI, volatile int &nUserCancel)
 				if (ehmFit->nThreadRunning == 0)
 				{	// this is the last one, we can update and delete the middle step memory.
 					if (sFrame->nState == 0){
+						// count ALL finished wells.  The old code stopped at the
+						// first unfinished one, so nState could stay 0 forever
+						// and myGetANA() waited without a time limit.
 						int j = 0;
 						for (int i = 0; i < 48; i++)
-						{
-							if (sFrame->nTID[i]>0)j++;
-							else break;
-						}
-						sFrame->nState = j;
+							if (sFrame->nTID[i] > 0) j++;
+						sFrame->nState = (j > 0) ? j : 1;   // never leave it at 0
 						if (sFrame->pANA != NULL && (sFrame->nMemUse & MY_NO_DEL_ANA) == 0){
 							delete[] sFrame->pANA; sFrame->pANA = NULL; // set to NULL is need, we will not release again in ~()
 						}
@@ -745,7 +748,7 @@ void __fastcall myEHM_FIT::myINIT_48(const unsigned char *pImg, const int n1, co
 		nOffsetOut[i][1] = nOffsetOut[i][0] + MY_SAMLL_IMG_X; // 120
 	}
 
-	if (sFrames.nSize_pImgCut != MY_OUT_IMG_X * MY_OUT_IMG_Y && sFrames.nSize_pLine != MY_SAMLL_IMG_X * 96){
+	if (sFrames.nSize_pImgCut != MY_OUT_IMG_X * MY_OUT_IMG_Y || sFrames.nSize_pLine != MY_SAMLL_IMG_X * 96){
 		sFrames.myInit(MY_OUT_IMG_X * MY_OUT_IMG_Y, MY_SAMLL_IMG_X * 96, true);
 		//myDel_ex(pLineIn);
 	}
@@ -794,7 +797,7 @@ void __fastcall myEHM_FIT::myINIT_48(const unsigned char *pImg, const int n1, co
 			nOffsetOut[i][1] = nOffsetOut[i][0] + MY_SAMLL_IMG_X; // 120
 		}
 
-		if (sFrames.nSize_pImgCut != MY_OUT_IMG_X * MY_OUT_IMG_Y && sFrames.nSize_pLine != MY_SAMLL_IMG_X * 96){
+		if (sFrames.nSize_pImgCut != MY_OUT_IMG_X * MY_OUT_IMG_Y || sFrames.nSize_pLine != MY_SAMLL_IMG_X * 96){
 			sFrames.myInit(MY_OUT_IMG_X * MY_OUT_IMG_Y, MY_SAMLL_IMG_X * 96, true);
 		}
 		if (nDLL > 10){
@@ -1010,10 +1013,14 @@ int __fastcall myEHM_FIT::myGetANA(const int nID, double *dOut, myOBJ48_Tag **sF
 
 	nIDL = (int)(sFrame->ImgID);
 
-	while (sFrame->nState == 0)
+	// bounded wait: never block the acquisition thread forever if a worker died
+	int nWait = 0;
+	while (sFrame->nState == 0 && nWait < 5000)
 	{	// if data is not OK, we wait
 		Sleep(1);
+		nWait++;
 	}
+	if (sFrame->nState == 0) return 0;      // timeout -> distance 0.0 (invalid)
 
 	myThreadFit.lock();
 	if (sFrame->nState > 0)

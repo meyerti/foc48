@@ -1,5 +1,13 @@
 
 #include "myHelper.h"
+#include <chrono>
+
+// monotonic wall clock in seconds since the first call
+double myNowSec()
+{
+	static const std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+	return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+}
 
 bool dirExists(const wchar_t *dir)
 {

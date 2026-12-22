@@ -5,10 +5,9 @@
 
 #include <stdio.h>	// sscanf, //#include <stdlib.h>
 
-//int myDBG_print(const char* format, ...);
-
-#define printf(format, ...) \
-myDBG_print(format, __VA_ARGS__)
+// Redirects printf() to the debug output / the host edit control when this
+// header is included.  Variadic on purpose: printf("text") works as well.
+#define printf(...) myDBG_print(__VA_ARGS__)
 
 extern long long gl_llSize;
 extern unsigned long long hDBG;

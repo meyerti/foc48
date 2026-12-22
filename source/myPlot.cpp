@@ -24,6 +24,10 @@
 #include "myMemDC.h"
 //#include "malloc.h"
 
+#include <string>
+#include <memory>
+#include <unordered_map>
+
 #include "MainFrm.h"
 
 static long	m_lMaxDataPrSerie=500;	// max allowed data pr. serie.
@@ -68,8 +72,10 @@ serie::serie()
 //*******************************************************************************************************/
 serie::~serie()
 {
-	if (m_pvalues != NULL)
-		free(m_pvalues);
+	// BUGFIX: the array is created with new[], so it must be released with
+	// delete[] (the old code used free(), which corrupted the heap)
+	delete[] m_pvalues;
+	m_pvalues = NULL;
 }
 
 //*******************************************************************************************************/
@@ -122,14 +128,13 @@ void serie::AddPoint(double &valuetime, double &y)
 void serie::Reset()
 {
 	m_lNoValues = 0;
-
-	if (m_pvalues != NULL)
-		free(m_pvalues);
-
-	m_pvalues = NULL;
-
 	m_lbegin = 0;
 	m_lend = 0;
+
+	// BUGFIX: the old version released the array and left a NULL pointer
+	// behind, so the next AddPoint() wrote through NULL.  Keep the buffer.
+	if (m_pvalues == NULL)
+		m_pvalues = new value[m_lMaxDataPrSerie];
 }
 
 //*******************************************************************************************************/
@@ -267,11 +272,16 @@ void myPlot::ComputeRects(BOOL bInitialization)
 	//	
 	m_dzoom = ((double)m_ctlRect.Height() / (double)z.cy) * m_zoomFactor;
 	//
-	m_zoomFont.lfWidth = (int)(m_logFont.lfWidth * m_dzoom);
-	m_zoomFont.lfHeight = (int)(m_logFont.lfHeight * m_dzoom);
-	//
-	m_font.Detach();
-	m_font.CreateFontIndirect(&m_zoomFont);
+	// recreate the font only when the zoomed size really changed - the old code
+	// created 48 new GDI fonts on every WM_SIZE / MoveWindow
+	int nNewHeight = (int)(m_logFont.lfHeight * m_dzoom);
+	if (m_zoomFont.lfHeight != nNewHeight)
+	{
+		m_zoomFont.lfWidth = (int)(m_logFont.lfWidth * m_dzoom);
+		m_zoomFont.lfHeight = nNewHeight;
+		m_font.Detach();
+		m_font.CreateFontIndirect(&m_zoomFont);
+	}
 	//
 	CFont *oFont = dc.SelectObject(&m_font);
 	//	SetFont(&m_font);
@@ -460,10 +470,15 @@ void myPlot::DrawSerie(CDC *dc, int s)
 	CPoint p;
 	int ly=0;
 	// lets get some serie parameters now and save the time of indexing during the loop
-	long y = m_series[s].m_lbegin;
 	long m = m_series[s].m_lend;
 	long a = m_series[s].m_lNoValues;
-	
+
+	// BUGFIX: divide by zero when the axis range is degenerate (startup, or a
+	// flat trace) produced inf/nan coordinates and GDI calls with garbage.
+	if (m_series[s].m_pvalues == NULL) return;
+	if (m_leftaxis.m_dValuePrPixel <= 0.0) return;
+	if (m_timeaxis.m_dSecondsPrPixel <= 0.0) return;
+
 	CPen pen(m_series[s].m_iLineStyle, 1, m_series[s].m_color);
 	CPen *old = dc->SelectObject(&pen);
 	
@@ -639,6 +654,12 @@ void myPlot::DrawXAxisGrid(CDC * dc)				// this function will not be used in thi
 //*******************************************************************************************************/
 void myPlot::DrawLegendShadow(CDC * dc)
 {
+	// nothing to draw when no legend is in use (otherwise a small grey box
+	// was painted into every plot)
+	bool bAny = false;
+	for (int i = 0; i < MAXLEGENDS; i++) if (m_primarylegends[i].m_bIAmInUse) bAny = true;
+	if (!bAny) return;
+
 	if (m_blegendBorder){
 		CPen pen(PS_SOLID, 1, RGB(127, 127, 127));
 		CPen *oPen = dc->SelectObject(&pen);
@@ -654,6 +675,10 @@ void myPlot::DrawLegendShadow(CDC * dc)
 //*******************************************************************************************************/
 void myPlot::DrawLegend(CDC * dc)
 {
+	bool bAny = false;
+	for (int i = 0; i < MAXLEGENDS; i++) if (m_primarylegends[i].m_bIAmInUse) bAny = true;
+	if (!bAny) return;
+
 	if (m_blegendBorder){
 		CPen pen(PS_SOLID, 1, RGB(0, 0, 0));
 		CPen *oPen = dc->SelectObject(&pen);
@@ -953,6 +978,61 @@ myTxt2BMP::~myTxt2BMP()
 }
 
 
+// ---------------------------------------------------------------------------
+// Cache for rendered text bitmaps.
+//
+// Every call of drawTextAlpha() used to create a font, a DC and a DIB section
+// and then walk every pixel of that DIB - that is 4 stat lines x 48 plots x
+// 2 times per second.  The result only depends on (text, height), so the
+// rendered bitmaps are cached here.  Only the UI thread touches this cache.
+// ---------------------------------------------------------------------------
+struct myTextBmpKey {
+	std::wstring s;
+	int h;
+	bool operator==(const myTextBmpKey& o) const { return h == o.h && s == o.s; }
+};
+struct myTextBmpKeyHash {
+	size_t operator()(const myTextBmpKey& k) const {
+		return std::hash<std::wstring>()(k.s) ^ ((size_t)k.h * 2654435761u);
+	}
+};
+static std::unordered_map<myTextBmpKey, std::shared_ptr<myTxt2BMP>, myTextBmpKeyHash> g_textBmpCache;
+
+static myTxt2BMP* myGetTextBmp(const char* pStr, const char* pFontName, int nFontHigh,
+	const MY_RGBA& cTXT, const MY_RGBA& cBK, const MY_RGBA& cBKA)
+{
+	if (pStr == NULL || nFontHigh <= 0) return NULL;
+	myTextBmpKey key;
+	key.s = CStringW(pStr).GetString();
+	key.h = nFontHigh;
+	auto it = g_textBmpCache.find(key);
+	if (it != g_textBmpCache.end()) return it->second.get();
+	if (g_textBmpCache.size() > 512) g_textBmpCache.clear();
+	auto p = std::make_shared<myTxt2BMP>(pStr, pFontName, nFontHigh, cTXT, cBK, cBKA);
+	g_textBmpCache.emplace(key, p);
+	return p.get();
+}
+
+static void myBlitTextBmp(HDC inDC, int X, int Y, myTxt2BMP* ptt, int nAlpha)
+{
+	if (ptt == NULL || ptt->hBMP == NULL) return;
+	HDC hDC = CreateCompatibleDC(inDC);
+	if (hDC == NULL) return;
+	HBITMAP hBMPOld = (HBITMAP)SelectObject(hDC, ptt->hBMP);
+	if (hBMPOld != NULL)
+	{
+		BLENDFUNCTION bl;
+		bl.BlendOp = AC_SRC_OVER;
+		bl.BlendFlags = 0;
+		bl.SourceConstantAlpha = (BYTE)nAlpha;
+		bl.AlphaFormat = AC_SRC_ALPHA;
+		AlphaBlend(inDC, X, Y, ptt->iBMP.biWidth, ptt->iBMP.biHeight, hDC, 0, 0,
+			ptt->iBMP.biWidth, ptt->iBMP.biHeight, bl);
+		SelectObject(hDC, hBMPOld);
+	}
+	DeleteDC(hDC);
+}
+
 //void __fastcall myDrawTextAlpha(HDC inDC, const int X, const int Y, const char *pStr, int nFontHigh=27,
 //	const char *pFontName = "Arial\0", const MY_RGBA cTXT={0x9f1ffc3d}, const MY_RGBA cBK={0x3f604f2f},
 //    const MY_RGBA cBKA={0xff0b001e}, const int nAlpha=0xff, const int nMarginL=1, const int nMarginR=1);
@@ -960,72 +1040,19 @@ myTxt2BMP::~myTxt2BMP()
 void __fastcall myDrawTextAlpha(HDC inDC, const int X, const int Y, const char *pStr, int nFontHigh, const char *pFontName,
 	const MY_RGBA cTXT, const MY_RGBA cBK, const MY_RGBA cBKA, const int nAlpha, const int nMarginL, const int nMarginR)
 {
-
-	myTxt2BMP tt(pStr, pFontName, nFontHigh, cTXT, cBK, cBKA);
-	if (tt.hBMP == NULL) return;
-
-	// Create DC, select bmptxt onto it
-	HDC hDC = CreateCompatibleDC(inDC);
-	HBITMAP hBMPOld = (HBITMAP)SelectObject(hDC, tt.hBMP);
-	if (hBMPOld != NULL)
-	{
-
-		BITMAP iBMP;
-		GetObject(tt.hBMP, sizeof(iBMP), &iBMP);
-		// iBMP.bmHeight;  tt.iBMP.biHeight;
-
-		BLENDFUNCTION ssAlpha;
-		ssAlpha.BlendOp = AC_SRC_OVER;
-		ssAlpha.BlendFlags = 0;
-		ssAlpha.SourceConstantAlpha = nAlpha;
-		ssAlpha.AlphaFormat = AC_SRC_ALPHA;
-		//AlphaBlend(inDC, X, Y, iBMP.bmWidth, iBMP.bmHeight, hDC, 0, 0, iBMP.bmWidth, iBMP.bmHeight, ssAlpha);
-		AlphaBlend(inDC, X, Y, tt.iBMP.biWidth, tt.iBMP.biHeight, hDC, 0, 0,
-			tt.iBMP.biWidth, tt.iBMP.biHeight, ssAlpha);
-
-		// Clean up
-		SelectObject(hDC, hBMPOld);
-
-	}
-	DeleteDC(hDC);
+	// rendered bitmaps are cached, only the alpha blend happens per paint
+	myTxt2BMP* ptt = myGetTextBmp(pStr, pFontName, nFontHigh, cTXT, cBK, cBKA);
+	myBlitTextBmp(inDC, X, Y, ptt, nAlpha);
 }
 
 
 void __fastcall drawTextAlpha(HDC inDC, const char *pStr, CRect Rect, int nMarginT, const char *pFontName,
 	const MY_RGBA cTXT, const MY_RGBA cBK, const MY_RGBA cBKA, const int nAlpha, const int nMarginL, const int nMarginR)
 {
-
 	int nFontHigh = Rect.Height() - nMarginT;
-		
-	myTxt2BMP tt(pStr, pFontName, nFontHigh, cTXT, cBK, cBKA);
-	if (tt.hBMP == NULL) return;
 
-	// Create DC, select bmptxt onto it
-	HDC hDC = CreateCompatibleDC(inDC);
-	HBITMAP hBMPOld = (HBITMAP)SelectObject(hDC, tt.hBMP);
-	if (hBMPOld != NULL)
-	{
-
-		BITMAP iBMP;
-		GetObject(tt.hBMP, sizeof(iBMP), &iBMP);
-		// iBMP.bmHeight;  tt.iBMP.biHeight;
-
-
-
-		BLENDFUNCTION ssAlpha;
-		ssAlpha.BlendOp = AC_SRC_OVER;
-		ssAlpha.BlendFlags = 0;
-		ssAlpha.SourceConstantAlpha = nAlpha;
-		ssAlpha.AlphaFormat = AC_SRC_ALPHA;
-		//AlphaBlend(inDC, X, Y, iBMP.bmWidth, iBMP.bmHeight, hDC, 0, 0, iBMP.bmWidth, iBMP.bmHeight, ssAlpha);
-		AlphaBlend(inDC, Rect.left, Rect.top, tt.iBMP.biWidth, tt.iBMP.biHeight, hDC, 0, 0,
-			tt.iBMP.biWidth, tt.iBMP.biHeight, ssAlpha);
-
-		// Clean up
-		SelectObject(hDC, hBMPOld);
-
-	}
-	DeleteDC(hDC);
+	myTxt2BMP* ptt = myGetTextBmp(pStr, pFontName, nFontHigh, cTXT, cBK, cBKA);
+	myBlitTextBmp(inDC, Rect.left, Rect.top, ptt, nAlpha);
 }
 
 

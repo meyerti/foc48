@@ -3,88 +3,78 @@
 #ifndef XML_H
 #define XML_H
 
-
-//#include "tinyxml2.h"
-
-//using namespace tinyxml2;
-
 #include <afxcoll.h>  //CStringArray
-#include <atlstr.h>  // for CString
+#include <atlstr.h>   // for CString
+#include <stdio.h>
+#include <string.h>
 
-
+// ---------------------------------------------------------------------------
+// Minimal XML writer used for the parameter / statistics files.
+// Every method is a no-op when the file could not be opened - callers should
+// check ok() after construction.
+// ---------------------------------------------------------------------------
 class Xml {
 public:
-	//
 	CStringArray Element;
-	//
+	FILE* pFile;
+
 	Xml(CString& fName, const char* mode = "w") {
-		//
-		CStringA safName = fName;
-		const char* sfName = safName;
-		printf("write to %s in mode %s\n", sfName, mode);
-		if (fopen_s(&pFile, sfName, mode) != 0)
-		{
-			close();
+		pFile = NULL;
+		CStringA safName(fName);
+		if (fopen_s(&pFile, safName.GetString(), mode) != 0) {
+			pFile = NULL;
+			return;
 		}
-		//
-		if (pFile == NULL) MessageBox(NULL, L"Failed to open ", fName, NULL);
-		//
-		if (mode == "w") fprintf(pFile, "<?xml version=\"1.1\" encoding=\"UTF-8\"?>\n");
+		// XML 1.0 is what every reader supports (the old file declared 1.1)
+		if (strcmp(mode, "w") == 0) fputs("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n", pFile);
 	}
 
-	void closeElement() {
-		int nEle = (int)Element.GetCount(); // 4G
-		if (nEle > 0) {
-			int nEle1 = nEle - 1;
-			CString str = Element.ElementAt(nEle1);
-			const wchar_t* pstr = str;
-			fprintf(pFile, "</%ls>\n", pstr);
-			Element.RemoveAt(nEle1);
-		}
+	Xml() { pFile = NULL; }
+
+	~Xml() {
+		while (Element.GetCount() > 0) closeElement();
+		close();
 	}
-	
-	Xml() {
-		pFile = NULL;
-	}
+
+	bool ok() const { return pFile != NULL; }
 
 	void close() { if (pFile != NULL) fclose(pFile); pFile = NULL; };
 
-	~Xml() {
-		for (int i = (int)Element.GetCount(); i > 0; i--) closeElement(); // 4G
-		close();
+	void closeElement() {
+		if (!ok()) return;
+		int nEle = (int)Element.GetCount();
+		if (nEle <= 0) return;
+		int nEle1 = nEle - 1;
+		CString str = Element.ElementAt(nEle1);
+		fprintf(pFile, "</%ls>\n", str.operator LPCWSTR());
+		Element.RemoveAt(nEle1);
 	}
 
 	void openElement(CString sIn) {
 		Element.Add(sIn);
-		fprintf(pFile, CStringA(L"<" + sIn + L">\n"));
+		if (ok()) fprintf(pFile, "<%ls>\n", sIn.operator LPCWSTR());
 	}
-		
-	static void print(FILE* pFileX, CString tag, CString fmt, double val)
-	{
-		fmt = L"<" + tag + L">" + fmt + L"< / " + tag + L">\n";
-		fprintf(pFileX, (CStringA)fmt, val);
-	}
-	
+
 	void print(CString tag, CString fmt, double val, CString comment)
 	{
-		fmt = L"<" + tag + L">" + fmt + L"</" + tag + L"> <!--" + comment + "-->\n"; 
-		fprintf(pFile, (CStringA)fmt, val);
+		if (!ok()) return;
+		fmt = L"<" + tag + L">" + fmt + L"</" + tag + L"> <!--" + comment + L"-->\n";
+		fprintf(pFile, (LPCSTR)CStringA(fmt), val);
 	}
 
 	void print(CString tag, CString fmt, double val)
 	{
+		if (!ok()) return;
 		fmt = L"<" + tag + L">" + fmt + L"</" + tag + L">\n";
-		fprintf(pFile, (CStringA)fmt, val);
+		fprintf(pFile, (LPCSTR)CStringA(fmt), val);
 	}
 
 	void print(CString tag, CString fmt, CString str)
 	{
+		if (!ok()) return;
 		fmt = L"<" + tag + L">" + fmt + L"</" + tag + L">\n";
-		fprintf(pFile, (CStringA)fmt, str);
+		fprintf(pFile, (LPCSTR)CStringA(fmt), str.operator LPCWSTR());
 	}
-
-	FILE* pFile;
-
 };
 
 #endif

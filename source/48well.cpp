@@ -4,6 +4,9 @@
 #include "myHelper.h"	// dirExists
 #include "SaveDialogWn.h"
 
+#include <mmsystem.h>	// timeBeginPeriod
+#pragma comment(lib, "winmm.lib")
+
 #include "myPlot.h"
 
 #ifdef _DEBUG
@@ -191,30 +194,29 @@ BOOL CDemoApp::InitInstance()
 	//connect to camera	
 	//
 	pMainFrame->SetWindowText(L"Initialize Camera");
-	
+
+	// a 1 ms timer resolution is required by the frame polling timer
+	timeBeginPeriod(1);
+
+	bool bCamOK = false;
 	try {
-		pMainFrame->InitCamera();
-	} catch (std::exception ex) {
-			wchar_t wStr[100];
-			mbstowcs(wStr, ex.what(), 99);
-			//MessageBox(wStr, L"Camera Init. failed");
-			exit;
-	}	
-	
+		bCamOK = pMainFrame->InitCamera();
+	}
+	catch (const std::exception &ex) {
+		char buf[512];
+		sprintf_s(buf, 511, "Camera initialisation failed: %s", ex.what());
+		MessageBoxA(NULL, buf, "Camera Init. failed", MB_OK | MB_ICONERROR);
+	}
+	if (!bCamOK) {
+		// without a camera there is nothing to measure
+		pMainFrame->OnClose();
+		timeEndPeriod(1);
+		return FALSE;
+	}
 
 	//
-
-
-	pMainFrame->SetWindowText(L"Initialize Database");
-	
-	if (pMainFrame->parameters.UseDb()) {
-
-#ifdef USE_DB
-		pMainFrame->Db.connect();
-		pMainFrame->Db.myTest();
-		pMainFrame->Db.getPersons();
-#endif
-	}
+	// NOTE: the MySQL initialisation was removed.  A separate lightweight parser
+	// now reads the .csv files and pushes them into the results database.
 	//
 	// initialize Stimulation board.
     // Important: the Camera should be running so we can check the UV Illumination
@@ -222,8 +224,9 @@ BOOL CDemoApp::InitInstance()
 	pMainFrame->SetWindowText(L"Initialize Stimulation Board");
 	
 	if (! pMainFrame->InitStimulationBoard()) {
-		return MessageBox(0, L"Failed to Initialize Stimulation Board", L"Abort Execution", MB_OK);
+		MessageBox(0, L"Failed to Initialize Stimulation Board", L"Abort Execution", MB_OK | MB_ICONERROR);
 		pMainFrame->OnClose();
+		timeEndPeriod(1);
 		return FALSE;
 	}
 
@@ -468,7 +471,6 @@ void CDemoApp::OnRoiPreview()
 	for (int i = 0; i < pMainFrame->nWell; i++)		pMainFrame->m_Plot[i].ShowWindow(myShow);	
 	//
 	if (pMainFrame != NULL){
-#ifndef MY_NO_pylon
 		if (pMainFrame->bDrawROIs){
 			if (pMainFrame->h_RoiPreview == NULL){
 				pMainFrame->h_RoiPreview = new CPylonImageWindow();
@@ -483,7 +485,6 @@ void CDemoApp::OnRoiPreview()
 			}
 			pMainFrame->h_RoiPreview = NULL;
 		}
-#endif
 	}
 	
 }

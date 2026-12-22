@@ -270,6 +270,11 @@ node_modules/
 # Visual Studio 6 build log
 *.plg
 
+# test build output
+build/
+tests/*.exe
+tests/*.obj
+
 # Visual Studio 6 workspace options file
 *.opt
 

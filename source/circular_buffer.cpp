@@ -1,27 +1,24 @@
-#include "circular_buffer.h"
-//#include <cstdio>
-//#include <iostream>
-//#include <string>
 
-#include "DBG_print.h"
+#include "circular_buffer.h"
 
 void circular_buffer::put(double item_in, double time_in)
 {
 	indx = (indx + 1 == size_) ? 0 : indx + 1;
 	nele = nele + 1;
-	//	
-	item_out = isFilled() ? buf_[indx]: 0.0;
+	//
+	item_out = isFilled() ? buf_[indx] : 0.0;
 	//
 	buf_[indx] = item_in;
-	// fix statistics
-	sum_ = sum_ + item_in - item_out;
 	//
+	// running statistics (no loop needed for the sum, the min/max are only
+	// rescanned when the element that carried them is overwritten)
+	sum_ = sum_ + item_in - item_out;
 	//
 	if (bMinMax_){
 		if (item_in > max_) {
 			max_ = item_in;
 			maxIndex = indx;
-		} else if (item_out == max_)	{
+		} else if (item_out == max_) {
 			find_max();
 		}
 		//
@@ -34,17 +31,18 @@ void circular_buffer::put(double item_in, double time_in)
 		}
 	}
 
-	if (bTime_)
-		time_[indx] = time_in;	
+	if (bTime_ && time_ != NULL)
+		time_[indx] = time_in;
 }
 
 
 void circular_buffer::find_max(void)
 {
-	max_ = buf_[(maxIndex = 0)]; // max_ = buf_[0]; AAA, when max is buf_[0], maxIndex will be not defined
-	for (int i = 1; i < size_; i++) // for (int i = 0; i < size_; i++), start from 1, because i=0,  (buf_[i]> max) will not run anyway.
+	maxIndex = 0;
+	max_ = buf_[0];
+	for (int i = 1; i < size_; i++)
 	{
-		if (buf_[i]> max_)
+		if (buf_[i] > max_)
 		{
 			max_ = buf_[i];
 			maxIndex = i;
@@ -55,12 +53,11 @@ void circular_buffer::find_max(void)
 
 void circular_buffer::find_min(void)
 {
-	//min_ = buf_[(minIndex = 0)];
-	minIndex = 0; 
-	min_ = buf_[minIndex];
+	minIndex = 0;
+	min_ = buf_[0];
 	for (int i = 1; i < size_; i++)
 	{
-		if (buf_[i]< min_)
+		if (buf_[i] < min_)
 		{
 			min_ = buf_[i];
 			minIndex = i;
@@ -71,18 +68,18 @@ void circular_buffer::find_min(void)
 
 double circular_buffer::stdev(void)
 {
-	// sum of squares
-	double ss2 = 0.0;
-	double avg = mean();
 	int nVal = NVAL();
-	//
-
-	for (int i = 0; i < NVAL(); i++)
+	if (nVal < 1) return 0.0;
+	// sum of squares, mean computed once (the old version called mean() twice
+	// per element, which is O(n) inside an O(n) loop)
+	double avg = sum_ / (double)nVal;
+	double ss2 = 0.0;
+	for (int i = 0; i < nVal; i++)
 	{
-		ss2 += (buf_[i] - mean()) * (buf_[i] - mean());
+		double d = buf_[i] - avg;
+		ss2 += d * d;
 	}
-	//std::cout << "stdev mean " << avg << " NVAL " << nVal << " ss2 " << ss2 << " stdev " << sqrt(ss2 / nVal) << std::endl;
-	return sqrt(ss2 / NVAL());
+	return sqrt(ss2 / (double)nVal);
 }
 
 double circular_buffer::skewness(void)
@@ -91,30 +88,38 @@ double circular_buffer::skewness(void)
 	           1           x_i-x_avg
 	SKEWNESS= ---  Sum (  ----------- )^3
 	           N                s
-	*/	
+	*/
+	int nVal = NVAL();
+	if (nVal < 1) return 0.0;
 	double avg = AVG();
-	double dev = DEV(); 
+	double dev = DEV();
+	if (dev <= 0.0) return 0.0;
 	double sum3 = 0.0;
-	//
-	for (int i = 0; i < NVAL(); i++)
-		sum3 = sum3 + pow( (buf_[i] - avg)/dev, 3);
-	
-	return sum3 / NVAL();
+	for (int i = 0; i < nVal; i++)
+	{
+		double z = (buf_[i] - avg) / dev;
+		sum3 += z * z * z;
+	}
+	return sum3 / (double)nVal;
 }
 
 double circular_buffer::kurtosis(void)
 {
 	/*
-				1            x_i-x_avg   
+			1            x_i-x_avg
 	KURTOSIS=  ---  Sum (  ------------ )^4
-	            N	            s
+	           N	            s
 	*/
+	int nVal = NVAL();
+	if (nVal < 1) return 0.0;
 	double avg = AVG();
-	double dev = 0.0;
+	double dev = DEV();          // BUGFIX: was declared as 0.0 and never assigned
+	if (dev <= 0.0) return 0.0;
 	double sum4 = 0.0;
-	//
-	for (int i = 0; i < NVAL(); i++)
-		sum4 = sum4 + pow((buf_[i] - avg) / dev, 4);
-	//
-	return sum4 / NVAL();
+	for (int i = 0; i < nVal; i++)
+	{
+		double z = (buf_[i] - avg) / dev;
+		sum4 += z * z * z * z;
+	}
+	return sum4 / (double)nVal;
 }

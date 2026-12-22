@@ -487,10 +487,11 @@ const char *USBstimulationBoard::getStatus()
 void removeNewline(char * str, int len)
 {
 	int j = 0;
-	for (int i = 0; i < len; i++) {
+	for (int i = 0; i < len && str[i] != 0; i++) {
 		if (str[i] != '\n')
-			str[j++] = str[i];		
+			str[j++] = str[i];
 	}
+	str[j] = 0;
 }
 
 
@@ -504,8 +505,9 @@ const char* USBstimulationBoard::getDeviceName()
 		myDBG_print("getDeviceName: Device on port %d %s did not return a name\n", portNum, portName);
 		deviceName[0] = 0;
 	} else {
+		if (nReadCount >= deviceNameLength) nReadCount = deviceNameLength - 1;
 		memcpy(deviceName, str, nReadCount); deviceName[nReadCount] = 0;
-		removeNewline(deviceName, deviceNameLength);
+		removeNewline(deviceName, nReadCount);
 		myDBG_print("getDeviceName: Device on port %d %s is %s\n", portNum, portName, deviceName);
 	}
 	return deviceName;
@@ -519,11 +521,14 @@ inline char myCAP(const char cOne) {
 
 bool mystrcmp(const char* A, const char* B) 
 {
-	int s = 0;
-	int j = (int)strlen(B);
-	for (int i = 0; i <= j; i++)
-		s += (myCAP(A[i]) == myCAP(B[i])) ? 1 : 0;
-	return (s == j);
+	// BUGFIX: the old version used strlen(B) as loop count and indexed A without
+	// checking its length -> read past the end when A is shorter than B
+	if (A == NULL || B == NULL) return false;
+	size_t j = strlen(B);
+	for (size_t i = 0; i <= j; i++) {          // include the terminating 0
+		if (myCAP(A[i]) != myCAP(B[i])) return false;
+	}
+	return true;
 }
 
 bool USBstimulationBoard::isPortAvailable()

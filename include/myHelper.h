@@ -6,6 +6,10 @@
 bool dirExists(const wchar_t* dir);
 bool fileExists(const wchar_t* str);
 
+// monotonic wall clock in seconds (independent of the CPU time used by the
+// process - clock() was used before and is NOT a wall clock)
+double myNowSec();
+
 #define myDateStamp()	(CTime::GetCurrentTime().Format(_T("%Y%m%d")))
 
 

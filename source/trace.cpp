@@ -1,73 +1,74 @@
 
-
-
-//#include <windows.h>
-//
-//#include "circular_buffer.h"
 #include "trace.h"
-//#include <cstdio>
-//#include <iostream>
-//#include <vector>
-//#include <string>
-#include "DBG_print.h"
+#include <algorithm>   // std::max
 
-void trace::put(double val_, double time_){
+void trace::put(double val_, double time_, bool valid)
+{
+	// rawTrace always receives a sample, so the number of rows in the .csv is
+	// always equal to the number of time stamps.  0.0 marks a failed
+	// measurement and is never used for the derived signals.
+	rawTrace.put(val_);
+	nFrame++;
+	if (!valid) { nInvalid++; return; }
 	//
-	lowPass.put(val_, time_);	
-	// raw trace has no time, this is stored in higher ->traces
-	rawTrace.put(val_);        
+	lowPass.put(val_, time_);
 	//
-	//
-	// For peakFinding use lowPass filtered Values
+	// For peak finding the low pass filtered values are used
 	double xm = lowPass.mean();
 	fastTrace.put(xm, lowPass.centerTime());
 	slowTrace.put(xm);
-	//printf("trace::put val %.1f sum %.1f nval %d mean %.3f nEle %d Size %d\n", val_, lowPass.sum(), lowPass.NVAL(), lowPass.mean(), lowPass.NELE(), lowPass.size());
-	//printf("trace::put val %.1f xm %.1f slow_min %.3f slow_max %.3f nEle %d Size %d\n", val_, xm, slowTrace.min_, slowTrace.max_, slowTrace.NELE(), slowTrace.size());
-	double xi = val_ -lowPass.AVG();
+	//
+	double xi = val_ - lowPass.AVG();
 	noise.put(xi * xi);
 	//
-	//first filter for peak height versus MAX/MIN*threash
+	// first filter for peak height versus MAX/MIN * threashold
 	peakCut  = (slowTrace.MAX() - slowTrace.MIN()) * peakThresh;
-	// AVG Noise = variance
+	// AVG of the squared deviations -> sigma
 	noiseCut = sqrt(noise.AVG()) * noiseThresh;
-	cutOff   = slowTrace.MAX() - max(peakCut, noiseCut);
-
-	// get square of xi-xm for center of fastTrace	
-	//double xi = (fastTrace.center() - xm) / xm;
-	//noise.put(xi*xi);
+	cutOff   = slowTrace.MAX() - std::max(peakCut, noiseCut);
 }
 
 bool trace::findPeak()
 {
-	double dPeakRR  = 0.0;
-	double dPeakAbs = 0.0;
-	bool bPeak     = false;
-	/*
-	Analyze Frame that is currently in the center of runBufPeak to check it is a local maximum
-	*/
-	
-	if (fastTrace.isMin()){
-		//
-		runMax = slowTrace.MAX();
-		runMin = slowTrace.MIN(); 
-		dPeakHeight = runMax - fastTrace.center();  //converts peak height to percentage
-		//first filter for peak height versus MAX/MIN*threash
-		peakCut  = (runMax - runMin) * peakThresh;
-		noiseCut = noise.AVG() * noiseThresh;
-		//		
-		if ( dPeakHeight >  max(peakCut, noiseCut) ) 
-		{
-			//have a Peak (that is a Minimum)						
-			dPeakTime = fastTrace.centerTime();
-			dPeakRR   = (peakRel.NELE() > 0) ? dPeakTime - peakRel.getTime() : 0.0;
-			//
-			peakRel.put(dPeakHeight/runMax, dPeakTime);
-			peakAbs.put(dPeakHeight+runMax, dPeakTime);
-			peakRR.put(dPeakRR);
-			bPeak=true;
-			//printf("trace::put val %.1f sum %.1f nval %d mean %.3f nEle %d Size %d\n", val_, lowPass.sum(), lowPass.NVAL(), lowPass.mean(), lowPass.NELE(), lowPass.size());
-		}
-	}
-	return bPeak;
+	// The centre of fastTrace is only a real measurement once the buffer has
+	// been filled.  Without this guard the zero initialised slots produced
+	// phantom peaks during the first ~0.3 s of every measurement.
+	if (fastTrace.NVAL() < fastTrace.size()) return false;
+
+	if (!fastTrace.isMin()) return false;
+
+	// refractory period: no two peaks within half the fast window.  This
+	// rejects the double detection that a flat trough or noise causes when the
+	// minimum index is recomputed after an eviction.
+	if (nPeakFrame != 0 && (nFrame - nPeakFrame) < (fastTrace.size() / 2 + 1)) return false;
+
+	runMax = slowTrace.MAX();
+	runMin = slowTrace.MIN();
+	if (runMax <= 0.0) return false;
+
+	dPeakHeight = runMax - fastTrace.center();
+	// first filter for peak height versus MAX/MIN * threashold
+	peakCut  = (runMax - runMin) * peakThresh;
+	// BUGFIX: same definition of the noise threshold as in put() (sigma, not variance)
+	noiseCut = sqrt(noise.AVG()) * noiseThresh;
+
+	if (dPeakHeight <= std::max(peakCut, noiseCut)) return false;
+
+	dPeakTime = fastTrace.centerTime();
+	// one peak per centre sample, and time must increase monotonically
+	if (peakRel.NELE() > 0 && dPeakTime <= peakRel.getTime()) return false;
+
+	bool   bFirst   = (peakRel.NELE() == 0);
+	double dPeakRR  = bFirst ? 0.0 : (dPeakTime - peakRel.getTime());
+
+	peakRel.put(dPeakHeight / runMax, dPeakTime);
+	// BUGFIX: peakAbs holds the absolute distance at the peak (was runMax+peak
+	// height, i.e. 2*runMax - value, which plotted the markers above the trace)
+	peakAbs.put(fastTrace.center(), dPeakTime);
+	// BUGFIX: the first peak has no predecessor, so no 0 s RR is stored
+	if (!bFirst) peakRR.put(dPeakRR);
+
+	nPeakFrame = nFrame;
+
+	return true;
 }

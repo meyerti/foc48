@@ -20,15 +20,8 @@ class myPlot;
 #include "Parameters.h"
 #include "USBstimulationBoard.h"
 
-// Following line is used for computer that has no pylon installed, to use a memory recorded file.
-// #define MY_NO_pylon
-
 // Following line is for memory recorded files.
 //#define USE_MY_MEM_FILE	1
-
-#include "contractionDB.h"
-
-#ifndef MY_NO_pylon
 
 #include <pylon\PylonIncludes.h>
 //#include <pylon\AviCompressionOptions.h>
@@ -39,10 +32,6 @@ class myPlot;
 using namespace Pylon;
 using namespace Basler_UsbCameraParams;
 using namespace Basler_UsbStreamParams;
-
-#else
-
-#endif // MY_NO_pylon
 
 // ---------------------------------------------------------------------------
 //
@@ -56,10 +45,10 @@ using namespace Basler_UsbStreamParams;
 //
 // ---------------------------------------------------------------------------
 
-VOID CALLBACK myCheckFrame		(HWND hwnd, UINT message, unsigned long long idTimer, DWORD dwTime);
-VOID CALLBACK myStartMeasurement(HWND hwnd, UINT message, unsigned long long idTimer, DWORD dwTime);
-VOID CALLBACK myStopMeasurement	(HWND hwnd, UINT message, unsigned long long idTimer, DWORD dwTime);
-VOID CALLBACK myUpdateScreen	(HWND hwnd, UINT message, unsigned long long idTimer, DWORD dwTime);
+VOID CALLBACK myCheckFrame		(HWND hwnd, UINT message, UINT_PTR idTimer, DWORD dwTime);
+VOID CALLBACK myStartMeasurement(HWND hwnd, UINT message, UINT_PTR idTimer, DWORD dwTime);
+VOID CALLBACK myStopMeasurement	(HWND hwnd, UINT message, UINT_PTR idTimer, DWORD dwTime);
+VOID CALLBACK myUpdateScreen	(HWND hwnd, UINT message, UINT_PTR idTimer, DWORD dwTime);
 
 #define	MY_SHOW_OBJ_KASK	0x00000001
 #define	MY_CAL_MASK			0x00000010		// re-calculate
@@ -93,12 +82,10 @@ public:
 	CTlFactory* InitTransportLayer();
 		
 	virtual bool InitCamera();
-	virtual bool InitStream();
 	virtual bool InitPlots();
 	virtual bool InitROIs();
 	virtual bool InitBuffer();
 	virtual bool InitStimulationBoard();
-	virtual bool InitDb();
 	void OnClose();
 	
 	int nSSB_0[8];
@@ -195,20 +182,14 @@ public:
 	
 	void importParameters();
 
-	int* wRowSumR;
-	int* RowSumR;
-	int* wRowSumL;
-	int* RowSumL;
-
 	int xGrid, yGrid;
 
 	//void cutROIs();
 	int nDrawROIs = 0;
 	void drawROIs(bool bBK = false);
+	void drawRoiOverlay(CDC* pdc, int nLeftX, int nTopY, int nXX, int nYY, int nW, int nH);
 	void drawPlots();
 	double simulateDistance();
-	double calcDistance();
-	//double calcDistLine();
 	long long int calcImageSum();
 
 
@@ -219,9 +200,7 @@ public:
 	//CString GetStimulationBoardStatus();
 	//int     FindStimulationBoard();
 
-#ifndef MY_NO_pylon
 	CPylonImageWindow* h_RoiPreview;
-#endif
 	//
 	void mySetTimer();
 
@@ -278,7 +257,6 @@ public:
 	int * roiPixOffset;   //array of 96
 	int * roiPixOffsetX;   //array of 96
 	int * roiPixOffsetY;   //array of 96
-	int * roiXpos;        //array of roiPix
 	int * roiPixList;
 
 	CStringArray sWell;
@@ -304,10 +282,9 @@ public:
 	//
 
 	bool addFrameBuffer(Pylon::CGrabResultPtr &m_result_ptr);
-	
-#ifdef USE_DB
-	contractionDB Db;
-#endif
+
+	int  nFrameDrops = 0;      // RetrieveResult timeouts / failed grabs
+	int  nFrameTimeouts = 0;
 
 	double xGrid_mm =18.0;
 	double pix2mm   =0.0;
@@ -329,8 +306,6 @@ public:
 	
 	COLORREF numToRYGYR(double V, double Rl, double Yl, double G, double Yh, double Rh);
 	COLORREF numToRYG(double V, double R, double Y, double G);
-
-	void saveTracesDb();
 
 	//int nWell = 0;
 

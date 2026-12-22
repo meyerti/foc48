@@ -1,37 +1,37 @@
 #pragma once
 
-
 #include "circular_buffer.h"
-//#include <cstdio>
-//#include <memory>
-//#include <vector>
-//#include <cmath>
 
-
+// ---------------------------------------------------------------------------
+// One well: raw distance plus the derived signals used for peak detection.
+//
+// Units: the raw distance is in pixel (the value that is written to the .csv
+// file).  A failed measurement is represented by 0.0 in the raw trace (the
+// external parser relies on numeric values only) but is flagged as invalid so
+// it never reaches the filtered traces, the noise estimate or the peak finder.
+// ---------------------------------------------------------------------------
 class trace {
 public:
 	//fastTrace*fps, slowTrace*fps, allTrace*fps, lowPass, nPeak
-	//circular_buffer(int size = 5, bool bStat = true, bool bTime = false);
-	trace() : 
+	trace() :
 		fastTrace(15, true, true),           // Time required for peak
 		slowTrace(151, true, false, true),   // Time required for peak
+		noise(21, false, false),
 		lowPass(3, false, true),             // Time required for centerTime
 		rawTrace(3600, false, true),         //include stats
-		peakRel(11, true, true) ,
-		peakAbs(11, true, true),
-		noise(21,false, false)
+		peakRel(11, true, true),
+		peakAbs(11, true, true)
 	{
-		// init code here
-		slowTrace.name = L"SlowTrace";
+		slowTrace.name = "SlowTrace";
 	};
-	
+
 	virtual ~trace() {
 		//destructor here
 	};
-	//
+
 	void resize(int i, int j, int k, int l, int m){
 		fastTrace.resize(i);
-		noise.resize(j);		
+		noise.resize(j);
 		slowTrace.resize(j);
 		rawTrace.resize(k);
 		lowPass.resize(l);
@@ -50,8 +50,11 @@ public:
 		peakRel.reset();
 		peakAbs.reset();
 		peakRR.reset();
+		nInvalid = 0;
+		nFrame = 0;
+		nPeakFrame = 0;
 	};
-	
+
 	void initialize() {
 		fastTrace.initialize();
 		noise.initialize();
@@ -61,21 +64,25 @@ public:
 		peakRel.initialize();
 		peakAbs.initialize();
 		peakRR.initialize();
+		nInvalid = 0;
 	};
 
-	void put(double val_ , double time_);
+	// valid == false: failed measurement.  The raw value (0.0) is stored so that
+	// the .csv stays numeric, but the sample is excluded from all derived
+	// signals and from the peak detection.
+	void put(double val_ , double time_, bool valid = true);
 
 	double   getBaseline() { return slowTrace.MAX(); };
 	//
-	double   getPeak()     { return peakRel.get(); }; //get the last Peak value
+	double   getPeak()     { return peakRel.get(); };      // last peak height, fraction of baseline
 	long int getPeakN()    { return peakRel.NELE();};
-	double   getPeakAvg()  { return peakRel.AVG(); };
-	double   getPeakDev()  { return peakRel.DEV(); }; 
+	double   getPeakAvg()  { return peakRel.AVG(); };       // mean peak height, fraction of baseline
+	double   getPeakDev()  { return peakRel.DEV(); };
 	double   getPeakSkew() { return peakRel.skewness(); };
 	double   getPeakKurt() { return peakRel.kurtosis(); };
-	double   getPeakMin()  { return peakRel.MIN(); }; 
+	double   getPeakMin()  { return peakRel.MIN(); };
 	double   getPeakMax()  { return peakRel.MAX(); };
-	
+
 	double   getRR()       { return peakRR.get(); };  //get the last RR value
 	double   getRRAvg()    { return peakRR.AVG(); };
 	double   getRRDev()    { return peakRR.DEV(); };
@@ -84,11 +91,21 @@ public:
 	double   getRRMin()    { return peakRR.MIN(); };
 	double   getRRMax()    { return peakRR.MAX(); };
 
-	double*  getCutOffPtr()   { return &cutOff; };
+	double*  getCutOffPtr()   { return &cutOff; }
 
-	double   getDistance(int iIn){ return rawTrace.getAt(iIn); };
-	double   getNoiseAvg() { return noise.mean(); };
-	double   getSNR()      { return log10(getPeakAvg()/noise.AVG()); };
+	double   getDistance(int iIn){ return rawTrace.getAt(iIn); }
+	double   getNoiseAvg() { return noise.AVG(); }               // variance in px^2
+	double   getNoiseStd() { return sqrt(getNoiseAvg()); }        // sigma in px
+	// SNR in dB: mean peak amplitude (px) / noise sigma (px)
+	double   getSNR() {
+		double a = getPeakAvg() * getBaseline();   // px
+		double n = getNoiseStd();                  // px
+		if (a <= 0.0 || n <= 0.0) return 0.0;
+		return 20.0 * log10(a / n);
+	}
+
+	// number of failed measurements in this trace (dist == 0.0)
+	long int getFailN()    { return nInvalid; };
 
 	double   getTraceMin()  { return rawTrace.MIN(); };
 	double   getTraceMax()  { return rawTrace.MAX(); };
@@ -97,11 +114,11 @@ public:
 	double   getTraceSkew() { return rawTrace.skewness(); };
 	double   getTraceKurt() { return rawTrace.kurtosis(); };
 
-	double   slowTraceAVG() { return slowTrace.AVG(); };
+	double   slowTraceAVG() { return slowTrace.AVG(); }
 
 	bool findPeak();
 	int id = 0;    //for identification
-	//	
+	//
 	circular_buffer  fastTrace;      //holds low_pass filtered distance and time
 	circular_buffer  slowTrace;      //holds low_pass filtered distance
 	circular_buffer  noise;
@@ -110,21 +127,20 @@ public:
 	//
 	circular_buffer  peakRel;        //holds Peak Height as % of Baseline and Frame Number
 	circular_buffer  peakAbs;        //holds absolute Peak Height and time e.g. for Plotting
-	circular_buffer  peakRR;         //holds Peak-Peak distance	
+	circular_buffer  peakRR;         //holds Peak-Peak distance
 	//
 	double peakCut = 0.0;
 	double noiseCut = 0.0;
 	double cutOff = 0.0;      // Absolute cutOff, slowTrace.Max - max(peakThresh,noiseThresh)
 	double peakThresh = 0.5;
 	double noiseThresh = 6.0;
-private: 
+	long int nInvalid = 0;    // failed measurements (dist == 0.0)
+	long int nFrame = 0;      // number of samples put()
+	long int nPeakFrame = 0;  // sample index of the last accepted peak
+
+private:
 	double dPeakHeight = 0.0;
 	double dPeakTime   = 0.0;
 	double runMax      = 0.0;
 	double runMin      = 0.0;
-	
-	
 };
-
-
-
