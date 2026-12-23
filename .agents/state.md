@@ -110,6 +110,14 @@ These came from the project owner and are **not** negotiable without asking:
   **(verified: no MSVC/MFC/pylon/Windows SDK on that machine)**
 * `my48WellFF_vF.dll` and `lib/*.lib` are binary-only (source not in the repo),
   so the MED2 fit cannot be unit tested directly.
+* **SiLA server not implemented (verified 2026-12-23):** there is no `sila` /
+  `sila2` import, feature definition, gRPC endpoint or `serve` entry point in
+  this C++ app or in `open-foc48`; the SiLA material is a plan only.  The
+  recommended implementation is Python-first (`foc48/service.py`,
+  `foc48/sila_server.py`, `python -m foc48 serve`) using `unitelabs-sila`; the
+  C++ alternative is `sila_cxx`.  The current Python 3.14 environment lacks
+  `pandas`, `PyYAML`, `opencv`, `pypylon` and `sila`; `unitelabs-sila` 0.14.2 is
+  installable.
 
 ## Unverified assumptions
 
