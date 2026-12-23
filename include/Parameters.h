@@ -380,7 +380,8 @@ public:
 		if (elem != NULL)
 		{
 			char strTrim[MY_HEX_BUF_LEN];
-			int n = MyTrimCopy2(strTrim, MY_HEX_BUF_LEN, myTagText(elem).operator LPCSTR());
+			CStringA sTagA(myTagText(elem));       // CString is wide (Unicode build)
+			int n = MyTrimCopy2(strTrim, MY_HEX_BUF_LEN, sTagA.GetString());
 			if (myStr2Num2(iVal, strTrim, n))// support 0xNNNN for hex 16
 				mySet_mskEHM = iVal;
 		}

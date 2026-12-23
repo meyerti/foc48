@@ -9,6 +9,13 @@ The curated handoff for this project now lives in the `.agents/` directory:
 | `.agents/sessions/` | one distilled note per working session |
 | `.agents/adr/` | decisions (e.g. ADR-0001 on curated handoffs) |
 
+> **Latest build (2026-12-23):** a self-contained Release x64 bundle is
+> committed in `bin/` (35 files, 44.5 MB): static CRT/MFC, pylon 12 runtime +
+> GenTL producers, `my48WellFF_vF.dll`, app-local VC runtime.  Camera smoke test:
+> 221 rows, timestamps 0.0000–11.0000 s, all 48 distances 0.00, nFail=221,
+> nPeak=0.  See `.agents/state.md` and `docs/BUILD.md`.  The binaries are
+> unsigned; Smart App Control must be off or the files signed.
+
 Project documentation stays in `docs/`:
 
 * `docs/BUILD.md` — toolchain and how to port the camera layer

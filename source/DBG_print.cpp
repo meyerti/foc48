@@ -5,6 +5,8 @@
 #include <afxwin.h>         // MFC core and standard components
 #include <afxext.h>         // MFC extensions
 #include <stdio.h>
+#include <stdlib.h>     // getenv
+#include <string.h>     // strrchr, strcpy_s
 
 
 //#include "DBG_print.h"
@@ -28,6 +30,26 @@ int myDBG_print(const char* format, ...) {
 	int nSize = _vsnprintf_s(s_printf_buf, sizeof(s_printf_buf), _TRUNCATE, format, args);
 	va_end(args);
 	if (nSize < 0) s_printf_buf[sizeof(s_printf_buf) - 1] = 0;
+
+	// Optional diagnostics: append every message to FOC48_debug.log next to
+	// the exe when FOC48_DEBUG_LOG is set.  (A GUI application has no console,
+	// and OutputDebugString needs an attached debugger / DebugView.)
+	if (getenv("FOC48_DEBUG_LOG") != NULL) {
+		char s_logPath[MAX_PATH] = { 0 };
+		if (GetModuleFileNameA(NULL, s_logPath, MAX_PATH) > 0) {
+			char* pSlash = strrchr(s_logPath, '\\');
+			if (pSlash != NULL) {
+				strcpy_s(pSlash + 1, (size_t)(MAX_PATH - (pSlash + 1 - s_logPath)), "FOC48_debug.log");
+				FILE* pLog = NULL;
+				if (fopen_s(&pLog, s_logPath, "a") == 0 && pLog != NULL) {
+					fputs(s_printf_buf, pLog);
+					fputc('\n', pLog);
+					fclose(pLog);
+				}
+			}
+		}
+	}
+
 	if (hDBG != 0)
 		myAddText(reinterpret_cast<HWND>(hDBG), s_printf_buf);
 	else

@@ -134,6 +134,33 @@ configured as `<lab-import-dir>\7za.exe` in the code, not stored here.
 | `pixel_per_mm = pix2mm` in `InitROIs()` | two conflicting mm scales existed before |
 | Peak threshold kept as `peakThresh * range` + `noiseThresh * sigma` | existing lab practice; changing it would make old and new data incomparable |
 
+## Static x64 build and camera smoke test (2026-12-23)
+
+* **Build:** `build_static.bat` → `x64\Release` (intermediate) → `bin\`
+  (tracked bundle).  Release x64, static CRT (`/MT`) + static MFC; pylon 12
+  runtime and GenTL producers bundled; `my48WellFF_vF.dll` bundled.
+  `bin\` = 35 files / 44.5 MB (no PDB, no logs); `dumpbin /dependents
+  bin\FOC48.exe` shows only pylon + Windows system DLLs — no MFC/VC runtime
+  DLLs.  **(verified 2026-12-23)**
+* **Toolchain:** Visual Studio Build Tools 2022 17.14.47 (MSVC 14.44, v143),
+  MFC/ATL + Windows SDK; pylon 12 development + runtime.  The project pins
+  `<PlatformToolset>v143</PlatformToolset>`.  **(verified: `vswhere`,
+  `dumpbin`)**
+* **Camera smoke test:** Basler camera opened (3088 × 2064, 20 fps, exposure
+  5000 µs, gain 25); 10 s measurement; 221 CSV rows; timestamps `0.0000` …
+  `11.0000` in 0.05 s steps; all 48 distances `0.00` (black image); `<nFail>221</nFail>`;
+  `<nPeak>0</nPeak>`; `<baseline>0.000</baseline>`; `.bmp` 6.37 MB.  Output was
+  `run\data\smoke\` with `-e:smoke`.  **(verified 2026-12-23)**
+* **pylon 12 port:** `CBaslerUniversalInstantCamera`, universal camera/stream
+  namespaces, `TimestampTickFrequency` from the GenApi node with a plausibility
+  fallback to 1 GHz.  **(compiled and exercised)**
+* **Caveat:** `FOC48.exe` / `my48WellFF_vF.dll` are unsigned.  Windows 11 Smart
+  App Control blocks them; it was disabled by an administrator for the smoke
+  test.  Lab PCs need Smart App Control off or trusted code signing; the
+  Basler camera driver is still required.
+* **Scripts:** `build_static.bat`, `run\run_smoke.bat`,
+  `run\params_smoke.xml`, `bin\README.md`.
+
 ## Security findings (action required — nothing sensitive copied here)
 
 * **Credentials in git history.** The former MySQL layer hard-coded a database

@@ -70,3 +70,39 @@ Build with MSVC instead:
 ```bat
 cl /std:c++17 /EHsc /I..\include test_core.cpp ..\source\trace.cpp ..\source\circular_buffer.cpp
 ```
+
+## Static x64 bundle (`bin/`)
+
+`build_static.bat` (repository root) builds Release x64 with the v143 toolset,
+the static CRT (`/MT`) and static MFC (`UseOfMfc=Static`), then deploys a
+self-contained runtime to `bin\`:
+
+* `FOC48.exe` and `my48WellFF_vF.dll`
+* pylon 12 runtime DLLs and GenTL producers (`ProducerU3V.cti`, `ProducerGEV.cti`)
+* the app-local VC runtime used by the pylon DLLs (`vcruntime140*`, `msvcp140*`, `concrt140`)
+
+`x64\Release` is the intermediate MSBuild output and is git-ignored; `bin\` is
+the tracked, shippable bundle (35 files, ~44.5 MB, no PDB).  Use
+`run\run_smoke.bat` for a camera-only 10 s smoke test; it writes to
+`run\data\` (git-ignored).
+
+### pylon 12 notes
+
+* `CBaslerUsbInstantCamera` → `CBaslerUniversalInstantCamera`; use
+  `Basler_UniversalCameraParams` / `Basler_UniversalStreamParams`.
+* `TimestampTickFrequency` is read from the GenApi node (`GetNodeMap()`), with a
+  plausibility fallback to the parameter file because some pylon 12 builds
+  return a meaningless value.
+* Link `PylonBase_v12.lib`, `PylonGUI_v12.lib`, `PylonUtility_v12.lib`,
+  `GCBase_MD_VC142_v3_5_Basler_pylon_v1.lib`, `GenApi_MD_VC142_v3_5_Basler_pylon_v1.lib`
+  (adjust the version suffix for pylon 7).
+* `dumpbin /dependents bin\FOC48.exe` must list only the pylon DLLs and Windows
+  system DLLs — no `mfc140u.dll`, `vcruntime140.dll` or `msvcp140.dll`.
+
+### Smart App Control
+
+`FOC48.exe` and `my48WellFF_vF.dll` are unsigned.  Windows 11 Smart App Control
+blocks them at process creation.  Turn Smart App Control off (administrator) or
+sign both files with a trusted code-signing certificate.  The Basler camera
+driver still has to be installed on the acquisition PC.
+

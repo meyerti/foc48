@@ -84,7 +84,7 @@ public:
 	// signals and from the peak detection.
 	void put(double val_ , double time_, bool valid = true);
 
-	double   getBaseline() { return slowTrace.MAX(); };
+	double   getBaseline() { return (slowTrace.NVAL() > 0) ? slowTrace.MAX() : 0.0; };
 	//
 	double   getPeak()     { return peakRel.get(); };      // last peak height, fraction of baseline
 	long int getPeakN()    { return peakRel.NELE();};

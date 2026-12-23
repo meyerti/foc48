@@ -51,7 +51,7 @@
 
 
 using namespace GenApi;
-using namespace Basler_UsbCameraParams;
+using namespace Basler_UniversalCameraParams;
 
 // Namespace for using cout.
 using namespace std;
@@ -67,12 +67,12 @@ enum MyEvents
 	eMyEventOverrunEvent = 200
 };
 
-class CSampleCameraEventHandler : public CBaslerUsbCameraEventHandler
+class CSampleCameraEventHandler : public CBaslerUniversalCameraEventHandler
 {
 public:
 	// Only very short processing tasks should be performed by this method. Otherwise, the event notification will block the
 	// processing of images.
-	virtual void OnCameraEvent(CBaslerUsbInstantCamera & camera, intptr_t userProvidedId, GenApi::INode* /* pNode */)
+	virtual void OnCameraEvent(CBaslerUniversalInstantCamera & camera, intptr_t userProvidedId, GenApi::INode* /* pNode */)
 	{
 		switch (userProvidedId)
 		{
@@ -92,7 +92,7 @@ class CSampleImageEventHandler : public CImageEventHandler
 public:
 	virtual void OnImageGrabbed(CInstantCamera& camera, const CGrabResultPtr& ptrGrabResult)
 	{
-		CBaslerUsbInstantCamera *pCam = dynamic_cast<CBaslerUsbInstantCamera *>(&camera);
+		CBaslerUniversalInstantCamera *pCam = dynamic_cast<CBaslerUniversalInstantCamera *>(&camera);
 		if (pCam != NULL)
 		{
 			//printf("ChunkTimestamp=%d,\tEventExposureEndTimestamp=%d\n", (unsigned long long)(pCam->ChunkTimestamp.GetValue(false, true)), (unsigned long long)(pCam->EventExposureEndTimestamp.GetValue(false, true)));
@@ -609,7 +609,7 @@ bool CMainFrame::InitROIs()
 	pixel_per_mm = pix2mm;
 
 	printf(" imageWidth X imageHeight = %d X %d\n", imageWidth, imageHeight); 
-	printf("      xGrid X yGrid       = %.1f X %.1f\n", xGrid, yGrid);
+	printf("      xGrid X yGrid       = %d X %d\n", xGrid, yGrid);
 
 	roiRows = (int)(yGrid * ratioRows);
 	// roiCols is divided by 2 bacause we separate left and right Poles
@@ -1779,8 +1779,9 @@ void CMainFrame::writeStats(CString fName){
 		Xml.print(L"traceDev",        L"%.3f", m_trace[i].slowTrace.DEV());
 		Xml.print(L"traceSkew",       L"%.3f", m_trace[i].slowTrace.skewness());
 		Xml.print(L"traceKurt",       L"%.3f", m_trace[i].slowTrace.kurtosis());
-		Xml.print(L"traceMin",        L"%.3f", m_trace[i].slowTrace.MIN());
-		Xml.print(L"traceMax",        L"%.3f", m_trace[i].slowTrace.MAX());
+		// an empty slow trace (all measurements failed) must not produce +/-inf
+		Xml.print(L"traceMin",        L"%.3f", (m_trace[i].slowTrace.NVAL() > 0) ? m_trace[i].slowTrace.MIN() : 0.0);
+		Xml.print(L"traceMax",        L"%.3f", (m_trace[i].slowTrace.NVAL() > 0) ? m_trace[i].slowTrace.MAX() : 0.0);
 		
 		Xml.closeElement();
 	}
@@ -1830,8 +1831,16 @@ bool CMainFrame::InitStimulationBoard()
 		//
 		//first check USB communication to board
 		if (!stimulationBoard.initialize()) {
-			sTmp.Format(L"Failed to initialize Stimulation Board on port %d", stimulationBoard.portNum);
-			MessageBoxW(sTmp, L"Abort", MB_OK | MB_ICONWARNING);
+			// The board is only required for stimulation / UV control.  With
+			// bStimulate = 0 (camera-only acquisition, e.g. a data-flow test)
+			// continue without it instead of blocking in a modal dialog.
+			if (bStimulate) {
+				sTmp.Format(L"Failed to initialize Stimulation Board on port %d", stimulationBoard.portNum);
+				MessageBoxW(sTmp, L"Abort", MB_OK | MB_ICONWARNING);
+			}
+			else {
+				printf("No stimulation board found - continuing without UV/stimulation\n");
+			}
 			break;
 		}
 		//
@@ -1948,7 +1957,7 @@ bool CMainFrame::InitCamera()
 
 	Pylon::CDeviceInfo info;
 	try {
-		m_camera = new Pylon::CBaslerUsbInstantCamera(tlFactory->CreateFirstDevice(info));
+		m_camera = new Pylon::CBaslerUniversalInstantCamera(tlFactory->CreateFirstDevice(info));
 	}
 	catch (const std::exception &ex) {
 		printf("CreateFirstDevice failed: %s\n", ex.what());
@@ -1970,9 +1979,9 @@ bool CMainFrame::InitCamera()
 	m_camera->Open();
 	// Get camera device information.
 	printf("Camera Device Information\n=========================\n");
-	printf("Vendor            : %s\n", m_camera->DeviceVendorName.GetValue());
-	printf("Model             : %s\n", m_camera->DeviceModelName.GetValue());
-	printf("Firmware version  : %f\n", m_camera->DeviceFirmwareVersion.GetValue());
+	printf("Vendor            : %s\n", m_camera->DeviceVendorName.GetValue().c_str());
+	printf("Model             : %s\n", m_camera->DeviceModelName.GetValue().c_str());
+	printf("Firmware version  : %s\n", m_camera->DeviceFirmwareVersion.GetValue().c_str());
 	printf("Default settings\n==================\n");
 	printf("Gain              : %.1f\n", m_camera->Gain.GetValue());
 	printf("Exposure time     : %.1f\n", m_camera->ExposureTime.GetValue());
@@ -2016,12 +2025,22 @@ bool CMainFrame::InitCamera()
 
 	// timestamp tick frequency of the camera (the old code assumed 1 GHz)
 	try {
-		cameraClock = (uint64_t)m_camera->TimestampTickFrequency.GetValue();
+		// pylon 12 no longer exposes this as a camera class member; read the
+		// GenApi node so the code works with pylon 7 ... 12.
+		CIntegerPtr tickFreq(m_camera->GetNodeMap().GetNode("TimestampTickFrequency"));
+		if (tickFreq.IsValid())
+			cameraClock = (uint64_t)tickFreq->GetValue();
 	}
 	catch (...) {
 		cameraClock = parameters.CameraClock();
 	}
+	// Sanity check: a real timestamp tick frequency is between 1 MHz and 1 THz.
+	// Some pylon 12 builds return a meaningless value for this node, which
+	// would turn every timestamp into ~0 s and make the CSV time column empty.
+	if (cameraClock < 1000000ULL || cameraClock > 1000000000000ULL)
+		cameraClock = parameters.CameraClock();
 	if (cameraClock == 0) cameraClock = parameters.CameraClock();
+	if (cameraClock == 0) cameraClock = 1000000000ULL;   // 1 GHz fallback
 	parameters.CameraClock((int)cameraClock);
 
 	m_camera->AcquisitionFrameRateEnable.SetValue(true);

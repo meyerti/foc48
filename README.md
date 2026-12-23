@@ -76,10 +76,26 @@ g++ -std=c++17 -O2 -I..\include test_core.cpp ..\source\trace.cpp ^
 test_core.exe
 ```
 
+### Static, self-contained x64 build
+
+`build_static.bat` builds Release x64 with the static CRT (`/MT`) and static
+MFC (`UseOfMfc=Static`) and then deploys the runtime next to the executable:
+the pylon runtime DLLs, the GenTL producers (`*.cti`), the app-local VC runtime
+used by pylon and `my48WellFF_vF.dll`.  The resulting `bin\` folder needs
+**no Visual C++ redistributable and no MFC DLL**; only the camera driver
+(pylon) has to be installed on the acquisition PC.  `x64\Release` is the
+intermediate MSBuild output (git-ignored); the shippable, tracked bundle is
+`bin\` (see `bin\README.md`).
+
+The stimulation board is optional when `bStimulate` is `0` (camera-only
+acquisition).  A camera-only smoke test that runs one measurement and writes
+the usual files under `run\data\` is `run\run_smoke.bat`.
+
+
 ## Running
 
-```
-FOC48.exe [<parameter file>] [-e <experiment name>]
+```bat
+bin\FOC48.exe [<parameter file>] [-e:<experiment name>]
 ```
 
 Without an argument `C:\Labhub\import\myrPlate.xml` is used.  A parameter file

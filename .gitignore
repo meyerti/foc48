@@ -343,3 +343,12 @@ ASALocalRun/
 
 # BeatPulse healthcheck temp database
 healthchecksdb
+
+# FOC48 smoke-test output and optional diagnostics
+run/data/
+FOC48_debug.log
+
+# The self-contained x64 runtime bundle is shipped in bin/ (intentionally
+# tracked so the lab PCs can run FOC48 without Visual C++/MFC/pylon runtimes).
+!bin/
+!bin/**

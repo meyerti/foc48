@@ -27,11 +27,11 @@ class myPlot;
 //#include <pylon\AviCompressionOptions.h>
 #include <pylon\PylonGUI.h>
 //#include <pylon\usb\BaslerUsbCamera.h>
-#include <pylon\usb\BaslerUsbInstantCamera.h>
+#include <pylon\BaslerUniversalInstantCamera.h>
 
 using namespace Pylon;
-using namespace Basler_UsbCameraParams;
-using namespace Basler_UsbStreamParams;
+using namespace Basler_UniversalCameraParams;
+using namespace Basler_UniversalStreamParams;
 
 // ---------------------------------------------------------------------------
 //
@@ -286,7 +286,7 @@ public:
 	int       imageStackIndx = 0;
 	long long imageStackNum = 0;
 
-	Pylon::CBaslerUsbInstantCamera *m_camera;
+	Pylon::CBaslerUniversalInstantCamera *m_camera;
 	//aaa m_ptrGrabResult;
 	Pylon::CGrabResultPtr m_ptrGrabResult;
 

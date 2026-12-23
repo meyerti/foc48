@@ -9,9 +9,9 @@
 
 #include "myPlot.h"
 
-#ifdef _DEBUG
+// Always redirect printf to the file/debug output: a GUI application has no
+// console, and the start-up diagnostics are needed in Release too.
 #include "DBG_print.h"
-#endif
 
 using namespace std;
 
@@ -95,17 +95,24 @@ CMyCmdLineInfo::~CMyCmdLineInfo()
 //void CMyCmdLineInfo::ParseParam(LPCSTR pszParam, BOOL bFlag, BOOL bLast)
 void CMyCmdLineInfo::ParseParam(const TCHAR* pszParam, BOOL bFlag, BOOL bLast)
 {
+	printf("ParseParam: flag=%d param=[%ls]\n", (int)bFlag, pszParam);
 	if (bFlag)
 	{
-		//if (!strnicmp("e:", pszParam, 2)) //Erster Parameter danach folgt noch was
-		if (!_tcscmp(L"e", pszParam)) {
+		// MFC passes "e:name" for "-e:name" and "e" for "-e name".
+		// Accept both forms (the old code only compared with "e" and then read
+		// two characters past the end of the string).
+		if (!_tcsnicmp(pszParam, L"e:", 2)) {
 			bExpName = TRUE;
 			sExpName = (pszParam + 2);
 		}
-		//if (!strnicmp("m:", pszParam, 2)) //Erster Parameter danach folgt noch was
-		if (!_tcscmp(L"m", pszParam))
+		else if (!_tcsicmp(pszParam, L"e")) {
+			bExpName = TRUE;              // name follows as the next parameter
+		}
+		if (!_tcsnicmp(pszParam, L"m:", 2))
 			sMeaName = (pszParam + 2);
-
+	}
+	else if (bExpName && sExpName.IsEmpty()) {
+		sExpName = pszParam;              // "-e name"
 	}
 	CCommandLineInfo::ParseParam(pszParam, bFlag, bLast);
 }
@@ -138,6 +145,9 @@ BOOL CDemoApp::InitInstance()
 	CString inParFile = rCmdInfo.m_strFileName;
 	CString defParFile = _T("C:\\Labhub\\import\\myrPlate.xml");
 	CString header     = "FOC48: Header Line";
+
+	printf("Command line: parameter file=[%ls], experiment=[%ls], bExpName=%d\n",
+		inParFile.operator LPCWSTR(), rCmdInfo.sExpName.operator LPCWSTR(), (int)rCmdInfo.bExpName);
 	
 	if (inParFile.IsEmpty()) inParFile = defParFile;
 	if (! PathFileExists(inParFile))
@@ -235,10 +245,15 @@ BOOL CDemoApp::InitInstance()
 	pMainFrame->SetWindowText(L"Initialize Stimulation Board");
 	
 	if (! pMainFrame->InitStimulationBoard()) {
-		MessageBox(0, L"Failed to Initialize Stimulation Board", L"Abort Execution", MB_OK | MB_ICONERROR);
-		pMainFrame->OnClose();
-		timeEndPeriod(1);
-		return FALSE;
+		// Only abort when the run actually needs the board.  With
+		// bStimulate = 0 the camera-only acquisition is still valid.
+		if (parameters->Stimulate()) {
+			MessageBox(0, L"Failed to Initialize Stimulation Board", L"Abort Execution", MB_OK | MB_ICONERROR);
+			pMainFrame->OnClose();
+			timeEndPeriod(1);
+			return FALSE;
+		}
+		printf("Continuing without stimulation board (bStimulate = 0)\n");
 	}
 
 	if (parameters->UvFlash()) {

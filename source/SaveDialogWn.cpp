@@ -67,7 +67,7 @@ CString myCListBox::GetName() {
 	str.TrimLeft('[');
 	str.TrimRight(']');
 	RemoveXML(str);
-	printf("Old %ls became %ls\n", str_o, str);
+	printf("Old %ls became %ls\n", (LPCWSTR)str_o, (LPCWSTR)str);
 	return str;
 }
 
@@ -150,7 +150,7 @@ CString myCListBox::updateMeaList(CString dir)
 		name = name + "_" + suffix;
 	}
 
-	printf("Modulus %.1f nAlphabet %.1f nFile %.1f\n", nModulus, nAlphabet, nFiles);
+	printf("Modulus %d nAlphabet %d nFile %d\n", nModulus, nAlphabet, nFiles);
 
 	int ret = InsertString(0, name);
 	SetCurSel(0);
@@ -247,7 +247,11 @@ CString SaveDialogWn::ExpName(CString sIn){
 	//
     int sel = m_ExpList.GetCurSel();
 	if (sel == LB_ERR){
-		expName = defName;
+		// Keep an experiment name that the caller passed in (command line
+		// -e:name or Parameters::ExpName); only use the generic default when
+		// no name was set at all.
+		if (expName.IsEmpty())
+			expName = defName;
 	} else {
 		m_ExpList.GetText(sel, expName);
 	}
