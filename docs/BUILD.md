@@ -133,3 +133,41 @@ The default save root is `C:\labhub\FOC48_DATA`.  `run/params_default.xml` is a
 default-path parameter set (no `<exportPath>`), used for the config/session
 tests.  A JSON config passed explicitly must contain a valid `parameterFile`;
 otherwise the program reports an error instead of silently using another file.
+
+
+## Code signing / Smart App Control
+
+`bin\FOC48.exe` and `bin\my48WellFF_vF.dll` are Authenticode-signed in this
+bundle.  `bin\FOC48-code-signing.cer` is a **self-signed test certificate**
+(private key not in the repository); install it into Trusted Root and Trusted
+Publishers (administrator) to make the signature valid on that PC.
+
+* Self-signed is **not sufficient for Smart App Control** on Windows 11.  SAC
+  requires a trusted/reputable signer: a CA-issued code-signing certificate,
+  Microsoft Store/MSIX, or SAC turned off.
+* A CA-issued certificate whose root is already trusted needs no administrator
+  rights on the target PC to run the signed app.  The Basler camera driver still
+  has to be installed once (administrator), and the configured save root must be
+  writable by the user.
+* `sign_bin.ps1` re-signs both binaries with a PFX (`FOC48_SIGN_PFX` +
+  `FOC48_SIGN_PASSWORD`) or a certificate in the user store
+  (`FOC48_SIGN_SHA1`); it uses the DigiCert RFC3161 timestamp service.  A
+  production build must be signed with the CA certificate and timestamped.
+* `build_static.bat` calls `sign_bin.ps1` automatically when one of those
+  environment variables is set; otherwise it leaves the binaries unsigned.
+
+### The MED2 DLL
+
+`my48WellFF_vF.dll` is the closed-source pole fitter.  The repository contains
+only the DLL (exports `mySTEP1_48`, `mySTEP1_48e`, `mySTEP2_48`, `myTest`); there
+is **no static library or source**.  `FOC48.exe` loads it with
+`LoadLibrary`/`GetProcAddress`, so it cannot be statically linked into the EXE
+from the DLL alone.  Options are:
+
+1. keep the signed DLL next to `FOC48.exe` (current, recommended),
+2. obtain a static `.lib` / source from the supplier and link it directly,
+3. embed the DLL as an `RT_RCDATA` resource and extract/load it at run time
+   (single EXE package, but still a separate loaded module and still subject to
+   code-integrity/SAC checks; not true static linking),
+4. re-implement MED2 (2-D asymmetric Gaussian + Levenberg-Marquardt) in open
+   code and link it statically (planned, but needs validation against the DLL).

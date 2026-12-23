@@ -49,6 +49,16 @@ echo WARNING: pylon runtime not found in "%PYLON_RUNTIME%"
 :deploy_vcrt
 for %%f in ("vcruntime140.dll" "vcruntime140_1.dll" "msvcp140.dll" "msvcp140_1.dll" "concrt140.dll") do if exist "%SystemRoot%\System32\%%~f" copy /y "%SystemRoot%\System32\%%~f" "%OUT%\" >nul
 
+if defined FOC48_SIGN_SHA1 goto :sign_bin
+if defined FOC48_SIGN_PFX goto :sign_bin
+goto :after_sign
+
+:sign_bin
+echo Signing %OUT% binaries ...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%CD%\sign_bin.ps1"
+if errorlevel 1 echo WARNING: code signing failed (see sign_bin.ps1)
+
+:after_sign
 echo.
 echo Done.  Executable + runtime: "%CD%\%OUT%"
 echo Smoke test (camera only, no stimulation board): run\run_smoke.bat

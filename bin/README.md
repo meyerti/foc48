@@ -26,7 +26,26 @@ The parameter file, camera serial and output path are described in
 `README.md` / `docs/BUILD.md`.  A camera-only smoke test that writes its files
 under `run\data\` is `run\run_smoke.bat` (it uses this folder).
 
-## Requirements / caveats
+## Signature / Smart App Control
+
+`FOC48.exe` and `my48WellFF_vF.dll` are signed in this bundle.  The included
+`FOC48-code-signing.cer` is a **self-signed test certificate**; its private key
+is not in the repository.
+
+* On a target PC the public `.cer` must be installed into **Trusted Root** and
+  **Trusted Publishers** (administrator) for Windows to show a valid signature.
+  Installing a root certificate still requires administrator rights and does
+  **not** make Smart App Control trust the app.
+* **Smart App Control** (Windows 11) only accepts a trusted/reputable signer
+  (typically a CA-issued code-signing certificate, Microsoft Store/MSIX, or a
+  machine with Smart App Control off).  A self-signed certificate is **not
+  sufficient**.
+* Re-sign after a rebuild with `sign_bin.ps1` (PFX or certificate thumbprint).
+  For production use a CA-issued cert and timestamp the signature; the script
+  uses the DigiCert RFC3161 timestamp service.
+* `my48WellFF_vF.dll` is a separate module loaded by `FOC48.exe`; it must also
+  be signed and deployed next to the executable.
+
 
 * The Basler camera **driver** (pylon runtime installer) must be installed on
   the acquisition PC.  The pylon DLLs themselves are included here.

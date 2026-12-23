@@ -169,7 +169,21 @@ configured as `<lab-import-dir>\7za.exe` in the code, not stored here.
   root changed to `C:\labhub\FOC48_DATA` (`Parameters.h`, `SaveDialogWn.h`).
   Verified: explicit XML (`defaulttest`), no-argument JSON resume (`defaulttest`),
   explicit JSON (`jsontest`) and the temporary `myrPlate.xml` fallback
-  (`fallbacktest`).  **(verified 2026-12-23)**
+* **Code signing:** `bin\FOC48.exe` and `bin\my48WellFF_vF.dll` are
+  Authenticode-signed with a **self-signed test certificate**
+  (`bin\FOC48-code-signing.cer`, thumbprint `5BED0F5D1780DAB85F557E9A9F8A066DE0487373`;
+  private key not in the repo).  `Get-AuthenticodeSignature` reports
+  `UnknownError` until the public certificate is installed in Trusted Root /
+  Trusted Publishers.  A self-signed certificate does **not** satisfy Windows 11
+  Smart App Control; a CA-issued code-signing certificate (or SAC off / MSIX) is
+  required.  `sign_bin.ps1` re-signs with a PFX or certificate thumbprint and
+  timestamps via DigiCert; `build_static.bat` calls it when `FOC48_SIGN_PFX` or
+  `FOC48_SIGN_SHA1` is set.
+* **MED2 DLL:** `my48WellFF_vF.dll` is a closed-source module with four exports
+  (`mySTEP1_48`, `mySTEP1_48e`, `mySTEP2_48`, `myTest`); no static `.lib` or
+  source is in the repository.  It is loaded dynamically by `FOC48.exe` and
+  therefore cannot be statically linked from the DLL alone; it remains a signed
+  side-by-side module (or must be re-implemented / supplied as a static library).
 
 ## Security findings (action required — nothing sensitive copied here)
 
