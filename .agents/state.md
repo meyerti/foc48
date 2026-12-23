@@ -18,10 +18,10 @@ person or agent.  **(verified: scope in `docs/CHANGELOG-review.md`)**
 |---|---|
 | Branch | `main`, tracking `origin/main` |
 | Worktree | single worktree at the repository root **(verified: `git worktree list`)** |
-| HEAD | `0ab4734` — "Review round: bug fixes, DB + MY_NO_pylon removal, docs, unit tests" |
-| Previous | `3eed8b1` — "Review through MCP, remove Nmy_No_Pylon" (the code-fix commit) |
+| HEAD | `eb38509` — "build: ship static x64 runtime bundle in bin/ and document pylon 12 port" |
+| Previous | `2da9665` — "create context for agents"; before that `0ab4734` — review round |
 | Last upstream commit before the review | `e37998c` (2024-11-25) |
-| Commit dates | `0ab4734` and `3eed8b1`: 2026-12-22 **(verified: `git log --date=short`)** |
+| Commit dates | `0ab4734`/`3eed8b1`: 2026-12-22; `eb38509`: 2026-12-23 **(verified: `git log --date=short`)** |
 
 ## Requirements that must be preserved
 
