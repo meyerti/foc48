@@ -3,8 +3,10 @@
 #include "MainFrm.h"
 #include "myHelper.h"	// dirExists
 #include "SaveDialogWn.h"
+#include "Foc48Config.h"
 
 #include <mmsystem.h>	// timeBeginPeriod
+#include <shlwapi.h>	// PathFindExtension, PathFileExists
 #pragma comment(lib, "winmm.lib")
 
 #include "myPlot.h"
@@ -108,6 +110,12 @@ void CMyCmdLineInfo::ParseParam(const TCHAR* pszParam, BOOL bFlag, BOOL bLast)
 		else if (!_tcsicmp(pszParam, L"e")) {
 			bExpName = TRUE;              // name follows as the next parameter
 		}
+		if (!_tcsnicmp(pszParam, L"c:", 2)) {
+			sConfigFile = (pszParam + 2);
+		}
+		else if (!_tcsnicmp(pszParam, L"config:", 7)) {
+			sConfigFile = (pszParam + 7);
+		}
 		if (!_tcsnicmp(pszParam, L"m:", 2))
 			sMeaName = (pszParam + 2);
 	}
@@ -142,19 +150,86 @@ BOOL CDemoApp::InitInstance()
 
 	ParseCommandLine(rCmdInfo);
 	
-	CString inParFile = rCmdInfo.m_strFileName;
-	CString defParFile = _T("C:\\Labhub\\import\\myrPlate.xml");
-	CString header     = "FOC48: Header Line";
+	CString cmdPath = rCmdInfo.sConfigFile;
+	if (cmdPath.IsEmpty()) cmdPath = rCmdInfo.m_strFileName;
+	const CString defParFile = _T("C:\\labhub\\import\\myrPlate.xml");
+	const CString cfgPath = Foc48Config::defaultPath();
+	Foc48Config session;
+	bool bConfigLoaded = false;
+	CString inParFile;
+	CString header = "FOC48: Header Line";
 
-	printf("Command line: parameter file=[%ls], experiment=[%ls], bExpName=%d\n",
-		inParFile.operator LPCWSTR(), rCmdInfo.sExpName.operator LPCWSTR(), (int)rCmdInfo.bExpName);
-	
-	if (inParFile.IsEmpty()) inParFile = defParFile;
-	if (! PathFileExists(inParFile))
+	printf("Command line: parameter/config=[%ls], -c config=[%ls], experiment=[%ls], bExpName=%d\n",
+		cmdPath.operator LPCWSTR(), rCmdInfo.sConfigFile.operator LPCWSTR(),
+		rCmdInfo.sExpName.operator LPCWSTR(), (int)rCmdInfo.bExpName);
+
+	if (!cmdPath.IsEmpty())
 	{
-		MessageBox(NULL, inParFile, L"Parameter File does not exist", 1);
+		// 1) explicit path on the command line: XML parameter file or JSON config
+		CString ext = PathFindExtension(cmdPath);
+		if (_tcsicmp(ext, L".json") == 0)
+		{
+			if (!session.load(cmdPath))
+			{
+				CString msg;
+				msg.Format(L"Config file could not be read:\n%ls", cmdPath.operator LPCWSTR());
+				MessageBox(NULL, msg, L"FOC48 configuration", MB_OK | MB_ICONERROR);
+				return FALSE;
+			}
+			bConfigLoaded = true;
+			inParFile = session.parameterFile;
+		}
+		else
+		{
+			inParFile = cmdPath;
+		}
+	}
+	else
+	{
+		// 2) %ProgramData%\foc48.json
+		if (PathFileExists(cfgPath) && session.load(cfgPath) &&
+			!session.parameterFile.IsEmpty() && PathFileExists(session.parameterFile))
+		{
+			bConfigLoaded = true;
+			inParFile = session.parameterFile;
+		}
+		// 3) the lab default parameter file
+		else if (PathFileExists(defParFile))
+		{
+			inParFile = defParFile;
+		}
+		else
+		{
+			CString msg;
+			msg.Format(L"No parameter file found.\n\nSearched:\n1) command line: (not given)\n2) %ls\n3) %ls",
+				cfgPath.operator LPCWSTR(), defParFile.operator LPCWSTR());
+			MessageBox(NULL, msg, L"FOC48 configuration", MB_OK | MB_ICONERROR);
+			return FALSE;
+		}
+	}
+
+	if (inParFile.IsEmpty())
+	{
+		MessageBox(NULL, L"The selected config file does not contain a \"parameterFile\" entry.",
+			L"FOC48 configuration", MB_OK | MB_ICONERROR);
 		return FALSE;
 	}
+	if (!PathFileExists(inParFile))
+	{
+		CString msg;
+		msg.Format(L"Parameter file does not exist:\n%ls", inParFile.operator LPCWSTR());
+		MessageBox(NULL, msg, L"FOC48 configuration", MB_OK | MB_ICONERROR);
+		return FALSE;
+	}
+
+	// Store the absolute path so the JSON session config stays valid if the
+	// working directory changes.
+	wchar_t fullPar[MAX_PATH] = { 0 };
+	if (GetFullPathNameW(inParFile, MAX_PATH, fullPar, NULL) > 0)
+		inParFile = fullPar;
+
+	printf("Selected parameter file: %ls (config=%ls, json=%d)\n",
+		inParFile.operator LPCWSTR(), cfgPath.operator LPCWSTR(), (int)bConfigLoaded);
 
 	// Load standard INI file options (including MRU)
 	LoadStdProfileSettings();  
@@ -197,6 +272,10 @@ BOOL CDemoApp::InitInstance()
 		return FALSE;
 	}
 	
+	// Apply the last session's save root if the parameter file did not set one.
+	if (bConfigLoaded && !session.exportPath.IsEmpty() && !parameters->ExportPathSet())
+		parameters->ExportPath(session.exportPath);
+
 	if (rCmdInfo.bExpName) {
 		pMainFrame->parameters.ExpName(rCmdInfo.sExpName);
 		pMainFrame->expName=rCmdInfo.sExpName;
@@ -209,7 +288,33 @@ BOOL CDemoApp::InitInstance()
 		}
 	}
 	
+	else if (bConfigLoaded && !session.experimentName.IsEmpty()) {
+		// Resume the last experiment so an unattended start does not wait in
+		// the Save Path dialog.
+		pMainFrame->parameters.ExpName(session.experimentName);
+		pMainFrame->expName = session.experimentName;
+		pMainFrame->filePath = pMainFrame->parameters.FilePath();
+		pMainFrame->bFilePathSet = true;
+		if (!dirExists(pMainFrame->filePath) && !CreateDirectory(pMainFrame->filePath, NULL))
+		{
+			MessageBox(NULL, pMainFrame->filePath, L"Failed to create", 1);
+			return FALSE;
+		}
+	}
+	pMainFrame->parameterFile = inParFile;
+
 	pMainFrame->importParameters();
+
+	// Create the session config on first start, before the first save.
+	if (!PathFileExists(cfgPath)) {
+		Foc48Config initial;
+		initial.parameterFile = inParFile;
+		initial.exportPath = parameters->ExportPath();
+		initial.experimentName = pMainFrame->expName;
+		initial.lastSaved = myDateStamp() + L" " + myTimeStamp();
+		if (!initial.save(cfgPath))
+			printf("Could not create config %ls\n", cfgPath.operator LPCWSTR());
+	}
 		
 	//
 	//connect to camera	

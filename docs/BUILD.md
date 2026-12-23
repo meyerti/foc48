@@ -106,3 +106,30 @@ blocks them at process creation.  Turn Smart App Control off (administrator) or
 sign both files with a trusted code-signing certificate.  The Basler camera
 driver still has to be installed on the acquisition PC.
 
+
+
+## Session config and startup resolution
+
+`Foc48Config` (include/Foc48Config.h, source/Foc48Config.cpp) stores a flat
+JSON session pointer in `%ProgramData%\foc48.json`:
+
+| Field | Meaning |
+|---|---|
+| `parameterFile` | absolute path of the parameter XML used |
+| `exportPath` | save root of the last session (`C:\labhub\FOC48_DATA` default) |
+| `experimentName` / `measurementName` | last saved names |
+| `lastCsv` | last written CSV |
+| `lastSaved` | date + time of the save |
+| `cameraSerial` | serial number of the camera used |
+
+The file is written atomically (`.tmp` + `MoveFileEx`).  On start the program
+resolves the parameter file in this order:
+
+1. command-line path (`.xml` parameter file or `.json` config; `-c:`/`--config:` also accepted),
+2. `%ProgramData%\foc48.json` if its `parameterFile` exists,
+3. `C:\labhub\import\myrPlate.xml`.
+
+The default save root is `C:\labhub\FOC48_DATA`.  `run/params_default.xml` is a
+default-path parameter set (no `<exportPath>`), used for the config/session
+tests.  A JSON config passed explicitly must contain a valid `parameterFile`;
+otherwise the program reports an error instead of silently using another file.

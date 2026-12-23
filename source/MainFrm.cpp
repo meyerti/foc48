@@ -40,6 +40,7 @@
 
 #include "myHelper.h"
 #include "DBG_print.h"
+#include "Foc48Config.h"
 
 #include "myPlot.h"
 #include "trace.h"
@@ -873,6 +874,25 @@ bool CMainFrame::Save(bool bInteractive)
 					printf("Compress Video File\n");
 					compressFile(outFileVideo, bKeepUncompressedVideo);
 				}
+			}
+			// Persist the session pointer for the next start.
+			{
+				Foc48Config cfg;
+				cfg.parameterFile = parameterFile;
+				cfg.exportPath = parameters.ExportPath();
+				cfg.experimentName = expName;
+				cfg.measurementName = meaName;
+				cfg.lastCsv = outFileTrace;
+				cfg.lastSaved = myDateStamp() + L" " + myTimeStamp();
+				try {
+					if (m_camera != NULL)
+						cfg.cameraSerial = CString(m_camera->GetDeviceInfo().GetSerialNumber().c_str());
+				}
+				catch (...) {
+				}
+				CString cfgPath = Foc48Config::defaultPath();
+				if (!cfg.save(cfgPath))
+					printf("Could not write config %ls\n", cfgPath.operator LPCWSTR());
 			}
 		}
 

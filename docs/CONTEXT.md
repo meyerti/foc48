@@ -15,6 +15,11 @@ The curated handoff for this project now lives in the `.agents/` directory:
 > 221 rows, timestamps 0.0000–11.0000 s, all 48 distances 0.00, nFail=221,
 > nPeak=0.  See `.agents/state.md` and `docs/BUILD.md`.  The binaries are
 > unsigned; Smart App Control must be off or the files signed.
+>
+> **Session config:** `%ProgramData%\foc48.json` (last parameter file, save root,
+> experiment/measurement/CSV, camera serial) is created/updated automatically.
+> Default save root: `C:\labhub\FOC48_DATA`.  Startup order: command line →
+> `%ProgramData%\foc48.json` → `C:\labhub\import\myrPlate.xml`.
 
 Project documentation stays in `docs/`:
 

@@ -160,7 +160,15 @@ configured as `<lab-import-dir>\7za.exe` in the code, not stored here.
   test.  Lab PCs need Smart App Control off or trusted code signing; the
   Basler camera driver is still required.
 * **Scripts:** `build_static.bat`, `run\run_smoke.bat`,
-  `run\params_smoke.xml`, `bin\README.md`.
+  `run\params_smoke.xml`, `run\params_default.xml`, `bin\README.md`.
+* **Session config:** `%ProgramData%\foc48.json` is created on first start and
+  updated after each save (`parameterFile`, `exportPath`, experiment/measurement,
+  last CSV, camera serial; atomic write).  Startup order: command-line XML/JSON →
+  `%ProgramData%\foc48.json` → `C:\labhub\import\myrPlate.xml`.  Default save
+  root changed to `C:\labhub\FOC48_DATA` (`Parameters.h`, `SaveDialogWn.h`).
+  Verified: explicit XML (`defaulttest`), no-argument JSON resume (`defaulttest`),
+  explicit JSON (`jsontest`) and the temporary `myrPlate.xml` fallback
+  (`fallbacktest`).  **(verified 2026-12-23)**
 
 ## Security findings (action required — nothing sensitive copied here)
 

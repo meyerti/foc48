@@ -64,7 +64,7 @@ protected:
 public:
 	//
 	
-	CString exportPath = L"C:\\Labhub\\FOC48_DATA"; 
+	CString exportPath = L"C:\\labhub\\FOC48_DATA"; 
 	myCListBox m_ExpList;
 	//myCListBox *pm_ExpList;
 	myCListBox m_MeaList;

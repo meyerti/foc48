@@ -132,7 +132,8 @@ private:
 
 	CString outFileVar = L"FOC_OUTFILE";
 
-	CString exportPath = L"C:\\Labhub\\FOC48_DATA";
+	CString exportPath = L"C:\\labhub\\FOC48_DATA";
+	bool    bExportPathSet = false;
 
 	CString suffix = L"";
 	CString expName = L"";
@@ -168,6 +169,7 @@ public:
 	bool    ReverseY(int    iIn = -1) { if (iIn >= 0) bReverseY = iIn > 0; return bReverseY; };
 	double  FrameRate(double dIn = -1.0) { if (dIn >= 0) frameRate = dIn;    return frameRate; };
 	CString ExportPath(CString sIn = L"") { if (!sIn.IsEmpty()) exportPath = sIn;  return exportPath; };
+	bool    ExportPathSet() const { return bExportPathSet; }
 	CString Suffix(CString sIn = L"") { if (!sIn.IsEmpty()) suffix = sIn;  return suffix; };
 	CString ExpName(CString sIn = L"") { if (!sIn.IsEmpty()) expName = sIn;  return expName; };
 	CString MeaName(CString sIn = L"") { if (!sIn.IsEmpty()) meaName = sIn;  return meaName; };
@@ -244,6 +246,7 @@ public:
 
 		tinyxml2::XMLElement* elem = NULL;
 		int iVal = 0;
+		bExportPathSet = false;
 
 		elem = para->FirstChildElement("bSimulate");
 		if (elem != NULL) elem->QueryBoolText(&bSimulate);
@@ -374,7 +377,10 @@ public:
 		if (elem != NULL)  suffix = myTagText(elem);
 
 		elem = para->FirstChildElement("exportPath");
-		if (elem != NULL)  exportPath = myTagText(elem);
+		if (elem != NULL) {
+			exportPath = myTagText(elem);
+			bExportPathSet = true;
+		}
 
 		elem = para->FirstChildElement("mySet_mskEHM");
 		if (elem != NULL)

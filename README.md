@@ -98,9 +98,43 @@ the usual files under `run\data\` is `run\run_smoke.bat`.
 bin\FOC48.exe [<parameter file>] [-e:<experiment name>]
 ```
 
-Without an argument `C:\Labhub\import\myrPlate.xml` is used.  A parameter file
-written by the program itself (see *Save*) contains a `<Parameters>` root and can
-be read back.
+Without an argument, FOC48 resolves the parameter file in this order:
+
+1. the command-line path (XML parameter file, or a JSON session config with `parameterFile`),
+2. `%ProgramData%\foc48.json` (written by the last save),
+3. `C:\labhub\import\myrPlate.xml`.
+
+The default save root is `C:\labhub\FOC48_DATA`.
+
+### Session config (`%ProgramData%\foc48.json`)
+
+The program creates this file on first start and updates it after every saved
+measurement.  It is a flat JSON object:
+
+```json
+{
+  "version": 1,
+  "parameterFile": "C:\\labhub\\import\\myrPlate.xml",
+  "exportPath": "C:\\labhub\\FOC48_DATA",
+  "experimentName": "20261223a",
+  "measurementName": "20261223a",
+  "lastCsv": "C:\\labhub\\FOC48_DATA\\20261223a\\20261223a.csv",
+  "lastSaved": "20261223 12:58:38",
+  "cameraSerial": "24495703"
+}
+```
+
+`parameterFile` is an **absolute** path; `exportPath` is applied as the save
+root when the parameter XML has no `<exportPath>` tag; `experimentName` is
+resumed when no `-e:` is given.  An explicit path can be passed as the first
+argument (XML parameter file or JSON config) or with
+`-c:<config.json>` / `--config:<config.json>`.
+
+Startup resolution order:
+
+1. the command-line path (XML or JSON),
+2. `%ProgramData%\foc48.json` (if it points to an existing parameter file),
+3. `C:\labhub\import\myrPlate.xml`.
 
 ## Output files
 

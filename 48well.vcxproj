@@ -278,6 +278,7 @@
     <ClCompile Include="source\circular_buffer.cpp" />
     <ClCompile Include="source\comList.cpp" />
     <ClCompile Include="source\DBG_print.cpp" />
+    <ClCompile Include="source\Foc48Config.cpp" />
     <ClCompile Include="source\GenIdWn.cpp" />
     <ClCompile Include="source\MainFrm.cpp" />
     <ClCompile Include="source\myEHM_FIT_M_01.cpp" />
@@ -294,6 +295,7 @@
     <ClInclude Include="include\circular_buffer.h" />
     <ClInclude Include="include\comList.h" />
     <ClInclude Include="include\DBG_print.h" />
+    <ClInclude Include="include\Foc48Config.h" />
     <ClInclude Include="include\GenIdWn.h" />
     <ClInclude Include="include\MainFrm.h" />
     <ClInclude Include="include\myBufGet.h" />

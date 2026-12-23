@@ -25,6 +25,7 @@ public:
 	CString sExpName = "";
 	CString sMeaName = "";
 	CString sParmFile = "";
+	CString sConfigFile = "";      // -c:<foc48.json> or --config:<foc48.json>
 	virtual ~CMyCmdLineInfo();
 	//virtual void ParseParam(LPCSTR pszParam, BOOL bFlag, BOOL bLast);
 	virtual void ParseParam(const TCHAR* pszParam, BOOL bFlag, BOOL bLast); 

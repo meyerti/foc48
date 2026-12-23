@@ -329,6 +329,7 @@ public:
 	CString meaName;
 	CString expName;
 	CString filePath, rootName;
+	CString parameterFile;     // parameter XML used for this run (for foc48.json)
 
 	bool bFilePathSet = false;
 
