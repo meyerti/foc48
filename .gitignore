@@ -352,3 +352,5 @@ FOC48_debug.log
 # tracked so the lab PCs can run FOC48 without Visual C++/MFC/pylon runtimes).
 !bin/
 !bin/**
+bin/*.log
+bin/*.pdb
