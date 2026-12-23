@@ -4,6 +4,40 @@
 > `docs/BUILD.md`, `git log` and the verification runs of 2026-12-22.
 > Facts marked **(verified)** were checked in the repository or by running the
 > build/tests; everything else is marked **unverified**.
+## Project background (for a new agent / student)
+
+* **myrImager** is the optical instrument around FOC48: a 48-well myrPlate
+  (6 x 8, 9 x 18 mm), Basler USB3 camera + telecentric lens, tablet/PC, and a
+  base with an optical/electrical stimulation board and barcode reader.  Each
+  well has an engineered tissue construct (usually an EHM ring) around two
+  flexible poles; the camera measures inter-pole distance, which shortens on
+  contraction.
+* **Workflow:** cast/culture (day 0) -> load/identify plate and check ROI/plate
+  view -> record time series (30-60 fps, optional repeats, UV/optogenetic/
+  electrical stimulation) -> analyze/fit peaks and export metrics -> repeat over
+  days -> upload to the database for longitudinal analysis.
+* **Why time series:** frequency, amplitude, contraction/relaxation, arrhythmia,
+  baseline drift and chronic drug effects need many frames and repeated
+  measurements; each well serves as its own baseline.  `0.0` in the CSV is a
+  failed measurement and is flagged invalid; it must never create a peak.
+* **Why database:** many plates x 48 wells x days x conditions; the DB stores
+  the plate/ring/measurement event tree, forces, peaks, metrics and control/
+  day-0 references for queries, normalization, QC and provenance.  `open-foc48`
+  (Python) implements the per-plate SQLite schema; `%ProgramData%\foc48.json` is
+  only a local session pointer.
+* **SiLA 2 / GUI (planned):** headless/CLI FOC48 starts a SiLA 2 server exposing
+  the imaging service; an external scheduler/LES or a GUI acts as a SiLA client.
+  `SiLAService` is mandatory, `LockController` arbitrates, and the GUI never
+  opens the camera directly.  The C++ app is not yet a SiLA server.
+* **Stimulation board:** ATmega32U4 board; UV LEDs (~380 nm) excite pole
+  fluorescence for contrast/tracking; ~525 nm LEDs stimulate optogenetically
+  modified cardiomyocytes; camera Line 4 / Exposure Active can synchronize the
+  flash.  Optional for camera-only runs (`bStimulate = 0`).
+
+See `README.md` for the full project background and
+`smartlab-network/open-foc48/docs/PROJECT_OVERVIEW.md` for the student guide.
+
+
 
 ## Active goal
 

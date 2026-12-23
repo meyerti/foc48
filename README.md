@@ -12,6 +12,56 @@ camera ──► 48 ROI pairs ──► pole centre (MED1: weighted centroid / M
         ──► <measurement>.csv / .stats.xml / .xml / .bmp / .avi
 ```
 
+## Project background (myrImager / FOC48)
+
+**myrImager** is the optical instrument around this analysis program: a 48-well
+myrPlate (6 x 8 wells, 9 x 18 mm pitch), a Basler USB3 camera + telecentric lens,
+a tablet/PC and a base with an optical/electrical stimulation board and a
+barcode reader.  Each well contains an engineered tissue construct - usually an
+**engineered human myocardium (EHM) ring** - cast around two flexible poles.
+The camera measures the inter-pole distance; contraction pulls the poles
+together, so the distance trace is a direct optical readout of contractility.
+The instrument exists as a desktop and an incubator version.
+
+**Workflow:** cast the constructs (day 0) and culture them; load/identify the
+plate and verify the ROI/plate view; record a time series (30-60 fps, minutes,
+optional repeats every few hours, optional UV/optogenetic/electrical
+stimulation); analyze/fit peaks and export metrics; repeat over hours/days and
+upload to the database for longitudinal analysis.  EHM contracts
+spontaneously/optogenetically/electrically; ECT is non-contractile (baseline
+tension); ESM is stimulated tetanically.
+
+**Why time series:** contractility is dynamic - frequency, amplitude,
+contraction/relaxation velocities, arrhythmia, baseline drift and chronic drug
+effects need many frames and repeated measurements.  Each well can serve as its
+own baseline; failed frames must never look like contractions (`0.0` in the CSV
+is "failed", flagged invalid internally).
+
+**Why the database:** a screen is many plates x 48 wells x many days x
+conditions.  The CSV is the raw trace; the database stores the plate/ring/
+measurement event tree, per-well forces, peaks, metrics and control/day-0
+references for cross-plate queries, normalization, QC and provenance.  The
+Python successor `smartlab-network/open-foc48` implements the per-plate SQLite
+schema and upload; `%ProgramData%\foc48.json` is only a local session pointer.
+
+**SiLA 2 / GUI idea (planned):** the program should run headless/CLI and start a
+SiLA 2 server on launch, exposing the imaging service (start/stop, status,
+progress, live image, well distances, results).  An external scheduler/LES or a
+GUI controls it as a SiLA client; the GUI never opens the camera directly.
+`SiLAService` is mandatory; `LockController` arbitrates between scheduler and
+GUI.  This is the target architecture, not yet fully implemented in this C++ app.
+
+**Stimulation board:** Arduino-compatible ATmega32U4 board in the instrument
+base, optical or electrical variants.  The optical board uses UV LEDs (~380 nm)
+to excite pole fluorescence for contrast/pole tracking and ~525 nm LEDs to
+stimulate optogenetically modified cardiomyocytes; camera Line 4 / Exposure
+Active can synchronize the flash (verify the board revision).  The board is
+optional for camera-only runs (`bStimulate = 0`).
+
+The full student introduction, workflow, database model, SiLA plan and glossary
+is in the Python successor repository: `open-foc48/docs/PROJECT_OVERVIEW.md`.
+
+
 ## Building
 
 ### Requirements
