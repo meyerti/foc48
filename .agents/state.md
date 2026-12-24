@@ -118,6 +118,11 @@ These came from the project owner and are **not** negotiable without asking:
   C++ alternative is `sila_cxx`.  The current Python 3.14 environment lacks
   `pandas`, `PyYAML`, `opencv`, `pypylon` and `sila`; `unitelabs-sila` 0.14.2 is
   installable.
+* **SiLA feature definition:** `features/FOC48Controller.sila.xml` (Start/Stop
+  measurement, UV on/off, SetExperimentName, SetPath, SetDuration, observables
+  and errors) was added and validated against the official
+  `FeatureDefinition.xsd` (2026-12-23).  Generated server C++ is pending the
+  `sila_cxx`/VS 2026 toolchain; see `docs/SILA_SERVER.md`.
 
 ## Unverified assumptions
 

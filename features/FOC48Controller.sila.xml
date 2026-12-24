@@ -1,0 +1,349 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Feature SiLA2Version="1.1" FeatureVersion="1.0" Originator="de.meyerti" Category="instruments"
+         xmlns="http://www.sila-standard.org"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://www.sila-standard.org https://gitlab.com/SiLA2/sila_base/raw/master/schema/FeatureDefinition.xsd">
+  <Identifier>FOC48Controller</Identifier>
+  <DisplayName>FOC48 Controller</DisplayName>
+  <Description>Headless control of the FOC48 48-well contractility acquisition.</Description>
+
+  <Command>
+    <Identifier>StartMeasurement</Identifier>
+    <DisplayName>Start Measurement</DisplayName>
+    <Description>Starts a measurement with the configured experiment name, path and duration.</Description>
+    <Observable>Yes</Observable>
+    <Response>
+      <Identifier>MeasurementName</Identifier>
+      <DisplayName>Measurement Name</DisplayName>
+      <Description>The generated measurement name.</Description>
+      <DataType><Basic>String</Basic></DataType>
+    </Response>
+    <Response>
+      <Identifier>CsvPath</Identifier>
+      <DisplayName>CSV Path</DisplayName>
+      <Description>The CSV file written by the measurement.</Description>
+      <DataType><Basic>String</Basic></DataType>
+    </Response>
+    <Response>
+      <Identifier>FinalStatus</Identifier>
+      <DisplayName>Final Status</DisplayName>
+      <Description>Final status: Finished, Stopped or Error.</Description>
+      <DataType><Basic>String</Basic></DataType>
+    </Response>
+    <IntermediateResponse>
+      <Identifier>ProgressPercent</Identifier>
+      <DisplayName>Progress Percent</DisplayName>
+      <Description>Progress in percent.</Description>
+      <DataType>
+        <Constrained>
+          <DataType><Basic>Real</Basic></DataType>
+          <Constraints><MinimalInclusive>0</MinimalInclusive><MaximalInclusive>100</MaximalInclusive></Constraints>
+        </Constrained>
+      </DataType>
+    </IntermediateResponse>
+    <IntermediateResponse>
+      <Identifier>Frames</Identifier>
+      <DisplayName>Frames</DisplayName>
+      <Description>Number of frames processed so far.</Description>
+      <DataType><Basic>Integer</Basic></DataType>
+    </IntermediateResponse>
+    <DefinedExecutionErrors>
+      <Identifier>MeasurementAlreadyRunning</Identifier>
+      <Identifier>CameraNotReady</Identifier>
+      <Identifier>InvalidConfiguration</Identifier>
+      <Identifier>OutputError</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+
+  <Command>
+    <Identifier>StopMeasurement</Identifier>
+    <DisplayName>Stop Measurement</DisplayName>
+    <Description>Stops the running measurement and saves the acquired traces.</Description>
+    <Observable>No</Observable>
+    <Response>
+      <Identifier>Stopped</Identifier>
+      <DisplayName>Stopped</DisplayName>
+      <Description>True when a running measurement was stopped.</Description>
+      <DataType><Basic>Boolean</Basic></DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>NoMeasurementRunning</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+
+  <Command>
+    <Identifier>UvOn</Identifier>
+    <DisplayName>UV On</DisplayName>
+    <Description>Switches the 380 nm UV illumination on.</Description>
+    <Observable>No</Observable>
+    <Response>
+      <Identifier>UvIsOn</Identifier>
+      <DisplayName>UV Is On</DisplayName>
+      <Description>True when the UV light is on.</Description>
+      <DataType><Basic>Boolean</Basic></DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>StimulationBoardNotAvailable</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+
+  <Command>
+    <Identifier>UvOff</Identifier>
+    <DisplayName>UV Off</DisplayName>
+    <Description>Switches the 380 nm UV illumination off.</Description>
+    <Observable>No</Observable>
+    <Response>
+      <Identifier>UvIsOn</Identifier>
+      <DisplayName>UV Is On</DisplayName>
+      <Description>False when the UV light is off.</Description>
+      <DataType><Basic>Boolean</Basic></DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>StimulationBoardNotAvailable</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+
+  <Command>
+    <Identifier>SetExperimentName</Identifier>
+    <DisplayName>Set Experiment Name</DisplayName>
+    <Description>Sets the experiment name used for the next measurement.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>ExperimentName</Identifier>
+      <DisplayName>Experiment Name</DisplayName>
+      <Description>Non-empty experiment name.</Description>
+      <DataType>
+        <Constrained>
+          <DataType><Basic>String</Basic></DataType>
+          <Constraints><MinimalLength>1</MinimalLength><MaximalLength>255</MaximalLength></Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>StoredExperimentName</Identifier>
+      <DisplayName>Stored Experiment Name</DisplayName>
+      <Description>The stored experiment name.</Description>
+      <DataType><Basic>String</Basic></DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>InvalidInput</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+
+  <Command>
+    <Identifier>SetPath</Identifier>
+    <DisplayName>Set Path</DisplayName>
+    <Description>Sets the output directory used for the next measurement.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>Path</Identifier>
+      <DisplayName>Path</DisplayName>
+      <Description>Absolute output directory.</Description>
+      <DataType>
+        <Constrained>
+          <DataType><Basic>String</Basic></DataType>
+          <Constraints><MinimalLength>1</MinimalLength><MaximalLength>1024</MaximalLength></Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>StoredPath</Identifier>
+      <DisplayName>Stored Path</DisplayName>
+      <Description>The stored output directory.</Description>
+      <DataType><Basic>String</Basic></DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>InvalidPath</Identifier>
+      <Identifier>OutputError</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+
+  <Command>
+    <Identifier>SetDuration</Identifier>
+    <DisplayName>Set Duration</DisplayName>
+    <Description>Sets the measurement duration in seconds.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>Duration</Identifier>
+      <DisplayName>Duration</DisplayName>
+      <Description>Duration in seconds.</Description>
+      <DataType>
+        <Constrained>
+          <DataType><Basic>Real</Basic></DataType>
+          <Constraints><MinimalExclusive>0</MinimalExclusive><MaximalInclusive>86400</MaximalInclusive></Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>StoredDuration</Identifier>
+      <DisplayName>Stored Duration</DisplayName>
+      <Description>The stored duration in seconds.</Description>
+      <DataType><Basic>Real</Basic></DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>InvalidDuration</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+
+
+  <Property>
+    <Identifier>Status</Identifier>
+    <DisplayName>Status</DisplayName>
+    <Description>Idle, Measuring, Stopping or Error.</Description>
+    <Observable>Yes</Observable>
+    <DataType><Basic>String</Basic></DataType>
+  </Property>
+
+  <Property>
+    <Identifier>Progress</Identifier>
+    <DisplayName>Progress</DisplayName>
+    <Description>Progress of the current measurement in percent.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <Constrained>
+        <DataType><Basic>Real</Basic></DataType>
+        <Constraints><MinimalInclusive>0</MinimalInclusive><MaximalInclusive>100</MaximalInclusive></Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+
+  <Property>
+    <Identifier>ExperimentName</Identifier>
+    <DisplayName>Experiment Name</DisplayName>
+    <Description>The experiment name used for the next measurement.</Description>
+    <Observable>No</Observable>
+    <DataType><Basic>String</Basic></DataType>
+  </Property>
+
+  <Property>
+    <Identifier>Path</Identifier>
+    <DisplayName>Path</DisplayName>
+    <Description>The output directory used for the next measurement.</Description>
+    <Observable>No</Observable>
+    <DataType><Basic>String</Basic></DataType>
+  </Property>
+
+  <Property>
+    <Identifier>Duration</Identifier>
+    <DisplayName>Duration</DisplayName>
+    <Description>The configured measurement duration in seconds.</Description>
+    <Observable>No</Observable>
+    <DataType><Basic>Real</Basic></DataType>
+  </Property>
+
+  <Property>
+    <Identifier>UvState</Identifier>
+    <DisplayName>UV State</DisplayName>
+    <Description>True when the 380 nm UV illumination is on.</Description>
+    <Observable>Yes</Observable>
+    <DataType><Basic>Boolean</Basic></DataType>
+  </Property>
+
+  <Property>
+    <Identifier>LastResult</Identifier>
+    <DisplayName>Last Result</DisplayName>
+    <Description>Name, paths, time range, frame count and status of the last measurement.</Description>
+    <Observable>No</Observable>
+    <DataType><DataTypeIdentifier>MeasurementResult</DataTypeIdentifier></DataType>
+  </Property>
+
+  <DataTypeDefinition>
+    <Identifier>MeasurementResult</Identifier>
+    <DisplayName>Measurement Result</DisplayName>
+    <Description>Result metadata of one FOC48 measurement.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>MeasurementName</Identifier>
+          <DisplayName>Measurement Name</DisplayName>
+          <Description>Generated measurement name.</Description>
+          <DataType><Basic>String</Basic></DataType>
+        </Element>
+        <Element>
+          <Identifier>CsvPath</Identifier>
+          <DisplayName>CSV Path</DisplayName>
+          <Description>Absolute path of the distance CSV.</Description>
+          <DataType><Basic>String</Basic></DataType>
+        </Element>
+        <Element>
+          <Identifier>StatsPath</Identifier>
+          <DisplayName>Stats Path</DisplayName>
+          <Description>Absolute path of the statistics XML.</Description>
+          <DataType><Basic>String</Basic></DataType>
+        </Element>
+        <Element>
+          <Identifier>StartedAt</Identifier>
+          <DisplayName>Started At</DisplayName>
+          <Description>Measurement start time.</Description>
+          <DataType><Basic>Timestamp</Basic></DataType>
+        </Element>
+        <Element>
+          <Identifier>FinishedAt</Identifier>
+          <DisplayName>Finished At</DisplayName>
+          <Description>Measurement end time.</Description>
+          <DataType><Basic>Timestamp</Basic></DataType>
+        </Element>
+        <Element>
+          <Identifier>Frames</Identifier>
+          <DisplayName>Frames</DisplayName>
+          <Description>Number of recorded frames.</Description>
+          <DataType><Basic>Integer</Basic></DataType>
+        </Element>
+        <Element>
+          <Identifier>Status</Identifier>
+          <DisplayName>Status</DisplayName>
+          <Description>Finished, Stopped or Error.</Description>
+          <DataType><Basic>String</Basic></DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+
+
+  <DefinedExecutionError>
+    <Identifier>MeasurementAlreadyRunning</Identifier>
+    <DisplayName>Measurement Already Running</DisplayName>
+    <Description>A measurement is already active.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>NoMeasurementRunning</Identifier>
+    <DisplayName>No Measurement Running</DisplayName>
+    <Description>No measurement is active.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>CameraNotReady</Identifier>
+    <DisplayName>Camera Not Ready</DisplayName>
+    <Description>The camera is not initialised or is not grabbing.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>InvalidConfiguration</Identifier>
+    <DisplayName>Invalid Configuration</DisplayName>
+    <Description>The configured experiment name, path or duration is invalid.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>InvalidInput</Identifier>
+    <DisplayName>Invalid Input</DisplayName>
+    <Description>A command parameter is invalid.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>InvalidPath</Identifier>
+    <DisplayName>Invalid Path</DisplayName>
+    <Description>The output directory cannot be created or written.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>InvalidDuration</Identifier>
+    <DisplayName>Invalid Duration</DisplayName>
+    <Description>The duration must be greater than zero.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>StimulationBoardNotAvailable</Identifier>
+    <DisplayName>Stimulation Board Not Available</DisplayName>
+    <Description>The optical stimulation board is not connected.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>OutputError</Identifier>
+    <DisplayName>Output Error</DisplayName>
+    <Description>The measurement files could not be written.</Description>
+  </DefinedExecutionError>
+</Feature>
+
