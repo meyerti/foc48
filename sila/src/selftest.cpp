@@ -12,17 +12,21 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <expected>
 #include <print>
 #include <string>
+#include <utility>
 
 #include "sila/channel.hpp"
+#include "sila/error.hpp"
 
 namespace fc = sila::gen::de::meyerti::instruments::foc48_controller::v1;
 
 namespace {
 
+// Synchronous client calls return std::expected<T, sila::Error>.
 template <class T>
-T expect(sila::Result<T> value, const char* what)
+T expect(std::expected<T, sila::Error> value, const char* what)
 {
 	if (!value)
 	{
