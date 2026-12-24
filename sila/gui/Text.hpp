@@ -9,6 +9,7 @@
 #endif
 #include <windows.h>
 
+#include <cstdio>
 #include <string>
 #include <string_view>
 
@@ -46,7 +47,7 @@ inline std::wstring timestamp()
 	SYSTEMTIME st{};
 	::GetLocalTime(&st);
 	wchar_t buffer[32] = {};
-	::swprintf(buffer, 32, L"%04u-%02u-%02u %02u:%02u:%02u", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute,
+	::swprintf_s(buffer, L"%04u-%02u-%02u %02u:%02u:%02u", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute,
 		st.wSecond);
 	return buffer;
 }

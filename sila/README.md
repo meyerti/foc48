@@ -76,12 +76,13 @@ Build `sila_cxx` once (this takes a while - it builds gRPC from source):
 ```bat
 call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
 set VCPKG_ROOT=C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\vcpkg
-set VCPKG_MAX_CONCURRENCY=6
+set VCPKG_MAX_CONCURRENCY=2
 cd C:\labhub\Repos\SiLA2\sila_cxx
 rem release-only triplet: a Debug + Release build of protobuf/gRPC needs hours and
 rem runs out of memory with the default -j on a 16 GB machine
 cmake --preset windows-msvc-release ^
       -DVCPKG_TARGET_TRIPLET=x64-windows-foc48 ^
+      -DVCPKG_HOST_TRIPLET=x64-windows-foc48 ^
       -DVCPKG_OVERLAY_TRIPLETS=C:/labhub/Repos/meyerti/foc48/sila/triplets
 cmake --build --preset windows-msvc-release
 cmake --install build\windows-msvc-release --prefix C:\labhub\Repos\SiLA2\install
@@ -90,6 +91,9 @@ cmake --install build\windows-msvc-release --prefix C:\labhub\Repos\SiLA2\instal
 The first build compiles abseil, protobuf, gRPC, OpenSSL, pugixml and mdns;
 expect **one to two hours** and roughly 4 GB of disk in
 `sila_cxx\build\windows-msvc-release\vbt`.  Later builds are incremental.
+Keep `VCPKG_MAX_CONCURRENCY` low (2): protobuf and gRPC already compile with
+`/MP` (one thread per core per compiler process), so more parallel `cl.exe`
+processes only cause thrashing on a 12-core/16 GB machine.
 
 Then the FOC48 server (`build_sila.bat` in the repository root does exactly
 this):
