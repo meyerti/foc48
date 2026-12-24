@@ -37,6 +37,7 @@ if errorlevel 1 exit /b 1
 
 if not exist "%DEPLOY%" mkdir "%DEPLOY%"
 copy /y "%BUILD_DIR%\bin\FOC48SilaServer.exe" "%DEPLOY%\" >nul
+if exist "%BUILD_DIR%\bin\FOC48SilaGui.exe" copy /y "%BUILD_DIR%\bin\FOC48SilaGui.exe" "%DEPLOY%\" >nul
 if exist "%BUILD_DIR%\bin\foc48-sila-selftest.exe" copy /y "%BUILD_DIR%\bin\foc48-sila-selftest.exe" "%DEPLOY%\" >nul
 
 rem Runtime DLLs of gRPC/protobuf/OpenSSL/abseil (they are needed next to the exe)

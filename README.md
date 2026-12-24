@@ -204,6 +204,10 @@ Startup resolution order:
 * `FOC48.exe` creates the pipe and starts `bin\sila\FOC48SilaServer.exe` at
   launch (hidden).  The GUI keeps working exactly as before; the server is
   optional and its absence only means "no automation".
+* `bin\sila\FOC48SilaGui.exe` is the interactive SiLA 2 client: connect to the
+  server, set experiment/path/duration, start/stop a measurement (progress bar),
+  switch the UV light, read the last result.  It talks only SiLA 2 - never the
+  camera.
 * The server serves `FOC48Controller` 1.0 from
   `features/FOC48Controller.sila.xml`: `StartMeasurement` (observable, with
   progress and frame count), `StopMeasurement`, `UvOn`, `UvOff`,

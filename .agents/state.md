@@ -121,7 +121,15 @@ These came from the project owner and are **not** negotiable without asking:
   `FOC48.exe` builds with VS 2022 (2022 BuildTools has MFC).  The server itself
   needs VS 2026/`sila_cxx`; a first `sila_cxx` build failed while compiling
   protobuf (both Debug and Release, 13 jobs on a 16 GB machine), so the retry
-  builds Release only with `VCPKG_MAX_CONCURRENCY=6`.
+  builds Release only with a custom triplet and `VCPKG_MAX_CONCURRENCY=6`.
+* **SiLA client GUI (2026-12-24):** `sila/gui/` builds `FOC48SilaGui.exe`, a
+  plain Win32 window that is a pure SiLA 2 client of the server: connect
+  (address + UUID, UUID prefilled from `%ProgramData%\FOC48\sila\server-uuid`),
+  set experiment/path/duration, start/stop with progress bar, UV on/off,
+  `LastResult` view and log.  `SilaSession` puts every blocking `_sync` call on
+  a worker thread and each observable property on its own subscription thread,
+  so the window never freezes.  Compiled together with the server; see
+  `sila/README.md`.
 * **SiLA feature definition:** `features/FOC48Controller.sila.xml` (Start/Stop
   measurement, UV on/off, SetExperimentName, SetPath, SetDuration, observables
   and errors) was added and validated against the official

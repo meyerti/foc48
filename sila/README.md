@@ -24,12 +24,13 @@ GUI SiLA client ──┘                                 │ named pipe
 
 | File | Purpose |
 |---|---|
-| `CMakeLists.txt` | builds the server and the smoke client against `sila_cxx` |
+| `CMakeLists.txt` | builds the server, the GUI client and the smoke client against `sila_cxx` |
 | `src/Foc48Pipe.hpp/.cpp` | named-pipe client to `FOC48.exe` |
 | `src/Foc48Controller.hpp/.cpp` | the `FOC48Controller` feature implementation |
 | `src/main.cpp` | argument parsing, server setup (identity, TLS, port), supervision |
 | `src/StopSignal.hpp` | Ctrl+C / console-close handling |
 | `src/selftest.cpp` | minimal SiLA client used to test a running server |
+| `gui/` | `FOC48SilaGui.exe`: the interactive SiLA 2 client window (plain Win32) |
 
 The contract is `../features/FOC48Controller.sila.xml`; both client and server
 code are generated from it at build time, so the FDL stays the single source of
@@ -129,7 +130,39 @@ FOC48SilaServer: listening on 0.0.0.0:50052
 FOC48SilaServer: trust it with sila::Trust::pin("...")
 ```
 
+## GUI client (`FOC48SilaGui.exe`)
+
+The interactive counterpart of the server: a small Win32 window that is a
+**pure SiLA 2 client** — it never opens the camera, it only calls the feature
+that `FOC48SilaServer.exe` serves.
+
+| Area | What it does |
+|---|---|
+| Server / UUID | address (default `127.0.0.1:50052`) and the server UUID; the UUID is prefilled from `%ProgramData%\FOC48\sila\server-uuid`. `Connect` / `Disconnect` |
+| Configuration | `SetExperimentName`, `SetPath` (with folder picker), `SetDuration`; the current values come from the read-only properties |
+| Measurement | `StartMeasurement` (observable: progress bar + status + frame-driven progress), `StopMeasurement` |
+| UV | `UvOn` / `UvOff`, state from the `UvState` subscription |
+| Last result | `LastResult` (name, CSV/stats path, frames, status, timestamps) and "Open folder" |
+| Log | every call, result and SiLA error, timestamped |
+
+Threading (important): `_sync` calls and property subscriptions block, so
+
+* one worker thread owns the command queue (connect, set*, start/stop, UV);
+* one thread per observable property (`Status`, `Progress`, `UvState`) reads its
+  `sila::Subscription<T>`;
+* nothing blocks the GUI thread - results arrive as `WM_SILA_EVENT` messages
+  (`SilaSession.hpp`), and subscriptions are ended with `cancel()` on disconnect.
+
+Start it from `bin\sila\` (or directly from `build\sila\bin\`) and press
+`Connect`.  Without `LockController` in the server, the GUI and an external
+scheduler can control the instrument at the same time - run only one of them
+until the lock feature is added.
+
 ## Testing
+
+```bat
+build\sila\bin\foc48-sila-selftest.exe 127.0.0.1:50052 <uuid> 5
+```
 
 ```bat
 build\sila\bin\foc48-sila-selftest.exe 127.0.0.1:50052 <uuid> 5

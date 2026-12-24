@@ -38,6 +38,17 @@ target_link_libraries(foc48_control PUBLIC foc48_features)
 add_executable(FOC48SilaServer src/main.cpp)
 target_link_libraries(FOC48SilaServer PRIVATE foc48_control)
 
+# The GUI client: a pure SiLA 2 client of FOC48SilaServer (plain Win32).
+option(FOC48_BUILD_GUI "Build the FOC48SilaGui client window" ON)
+if(FOC48_BUILD_GUI)
+	add_executable(FOC48SilaGui WIN32
+		gui/main.cpp
+		gui/MainWindow.cpp
+		gui/SilaSession.cpp)
+	target_include_directories(FOC48SilaGui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/gui")
+	target_link_libraries(FOC48SilaGui PRIVATE foc48_features)
+endif()
+
 # A tiny SiLA client used to check a running server (not shipped).
 option(FOC48_BUILD_SELFTEST "Build the SiLA client used to test the server" ON)
 if(FOC48_BUILD_SELFTEST)

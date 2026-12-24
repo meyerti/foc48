@@ -8,6 +8,16 @@
   (observable, progress + frames), StopMeasurement, UvOn/UvOff,
   SetExperimentName, SetPath, SetDuration, observables Status/Progress/UvState
   and properties ExperimentName/Path/Duration/LastResult.
+- **SiLA 2 client GUI: `sila/gui/`** builds `FOC48SilaGui.exe` (plain Win32,
+  C++23).  It is a pure SiLA 2 client of the server: connection panel
+  (address + UUID, prefilled from `%ProgramData%\FOC48\sila\server-uuid`),
+  configuration (`SetExperimentName`, `SetPath` with folder picker,
+  `SetDuration`), `StartMeasurement`/`StopMeasurement` with progress bar and
+  status, `UvOn`/`UvOff`, `LastResult` view with "Open folder", timestamped log.
+  `SilaSession` runs every blocking `_sync` call on one worker thread and each
+  observable property (`Status`, `Progress`, `UvState`) on its own subscription
+  thread; results are posted as `WM_SILA_EVENT` messages, subscriptions are
+  ended with `cancel()` on disconnect.
 - `FOC48.exe` stays the program that owns camera/analysis/files and now also
   publishes `\\.\pipe\foc48-sila` (`include/SilaBridge.h`,
   `source/SilaBridge.cpp`) and starts `bin\sila\FOC48SilaServer.exe` at launch

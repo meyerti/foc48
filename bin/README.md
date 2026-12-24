@@ -57,6 +57,11 @@ is not in the repository.
   its gRPC/OpenSSL DLLs, deployed by `build_sila.bat`).  `FOC48.exe` starts it
   at launch if it is there; without it the GUI is exactly the interactive
   program described above.  See `docs/SILA_SERVER.md` and `sila/README.md`.
+* `bin\sila\FOC48SilaGui.exe` is the SiLA 2 **client** window: it connects to
+  `FOC48SilaServer.exe` (address + UUID), sets experiment/path/duration, starts
+  and stops measurements with a progress bar, switches the UV light and shows
+  the last result.  It needs the server (and therefore `FOC48.exe`) on the same
+  or another PC; it never touches the camera.
 * Optional video compression needs a local 7-Zip (`7za.exe`), configured in
   the parameter file/code.
 

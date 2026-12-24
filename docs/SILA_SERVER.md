@@ -19,8 +19,16 @@ FOC48.exe (MFC, static /MT, owns camera + analysis + files)
   CMainFrame ── SilaBridge (named pipe \\.\pipe\foc48-sila, UI-thread marshalling)
 FOC48SilaServer.exe (sila_cxx, gRPC + TLS, C++23)
   Foc48Controller ── Foc48Pipe (pipe client)
-  GUI client ── SiLA 2 ── FOC48SilaServer.exe
+  FOC48SilaGui.exe  ── SiLA 2 ── FOC48SilaServer.exe   (interactive client)
+  scheduler / LES   ── SiLA 2 ── FOC48SilaServer.exe   (automation)
 ```
+
+`FOC48SilaGui.exe` (`sila/gui/`) is the interactive client: connection panel
+(address + UUID), configuration (`SetExperimentName`, `SetPath`, `SetDuration`),
+`StartMeasurement`/`StopMeasurement` with progress bar, `UvOn`/`UvOff`, the
+`LastResult` view and a timestamped log.  It is a pure SiLA 2 client - it never
+touches the camera - and it runs the blocking client calls on worker threads
+(`SilaSession`), so the window never freezes.
 
 Two processes, not one, because the GUI must stay a self-contained static
 bundle (`bin\`, `/MT`, static MFC) while `sila_cxx` needs C++23 and shared
