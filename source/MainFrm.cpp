@@ -49,6 +49,7 @@
 
 #include <chrono>       // myTimePass_ms()
 #include <string>       // std::exception::what()
+#include <stdlib.h>     // _wtof (set.duration over the bridge)
 
 
 using namespace GenApi;
@@ -120,6 +121,7 @@ BEGIN_MESSAGE_MAP(CMainFrame, CFrameWnd)
 	ON_WM_MOUSEMOVE()
 	ON_WM_CLOSE()
 	ON_WM_SYSCOMMAND()
+	ON_MESSAGE(WM_SILA_REQUEST, OnSilaRequest)
 	//ON_UPDATE_COMMAND_UI(ID_INDICATOR_SCRL, &CMainFrame::OnUpdatePane)
 	//ON_WM_PAINT()
 	//ON_WM_ERASEBKGND()
@@ -442,6 +444,30 @@ void CMainFrame::StopMeasurement()
 	printf("Measurement %d/%d stopped, %d frame timeouts\n", iMeasurement, nMeasurement, nFrameTimeouts);
 	//setTimer
 	stimulationBoard.setUV(0);
+	bSilaUvOn = false;
+
+	// -----------------------------------------------------------------------
+	// SiLA driven measurement: save without the modal dialog and keep the
+	// application (and the SiLA server) running.  The GUI's batch semantics
+	// (auto close after the last measurement) must not apply here.
+	// -----------------------------------------------------------------------
+	if (bSilaMode) {
+		silaFrames = iFrame;
+		CString sRoot, sErr;
+		if (SilaSaveHeadless(sRoot, sErr)) {
+			silaLastStatus = L"Finished";
+			printf("SiLA measurement saved to %ls\n", sRoot.operator LPCWSTR());
+		}
+		else {
+			silaLastStatus = L"Error";
+			silaMessage = sErr;
+			printf("SiLA measurement could not be saved: %ls\n", sErr.operator LPCWSTR());
+		}
+		silaFinishedAt = myNowSec();
+		silaState = L"Idle";
+		bSilaMode = false;
+		return;
+	}
 	//
 	//SetStimulationBoardStatus(L"b");
     //
@@ -456,6 +482,396 @@ void CMainFrame::StopMeasurement()
 		iMeasurement = iMeasurement + 1;
 		// schedule for the display; the periodic measurementStartTimer starts the run
 		measurementStartTime = myNowSec() + measurementInterval;
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Automation surface (SiLA 2)
+//
+// The SiLA server (FOC48SilaServer.exe) cannot own the camera: pylon, the ring
+// buffers and the analysis all live here.  It therefore speaks to this window
+// over the named-pipe bridge (include/SilaBridge.h) and every request below is
+// executed on the UI thread, exactly like a menu click.
+//
+// Everything in this block keeps the "headless" promise: no dialog box is
+// opened, no MessageBox blocks the UI thread, and the application is never
+// closed by an automation call.
+// ---------------------------------------------------------------------------
+
+// Bridge entry point: the pipe thread posted WM_SILA_REQUEST and waits for the
+// response.  Never fail without filling the response - the thread would hang.
+LRESULT CMainFrame::OnSilaRequest(WPARAM wParam, LPARAM /*lParam*/)
+{
+	SilaRequest* pReq = reinterpret_cast<SilaRequest*>(wParam);
+	if (pReq != NULL) {
+		pReq->response = ExecuteSilaRequest(pReq->request);
+		m_sila.CountServed();
+		if (pReq->done != NULL)
+			SetEvent(pReq->done);
+	}
+	return 0;
+}
+
+// One request line in, one response line out ("OK\t..." / "ERR\t...").
+// See include/SilaBridge.h for the command list.
+CString CMainFrame::ExecuteSilaRequest(const CString& request)
+{
+	CString cmd = request;
+	CString arg;
+	int tab = cmd.Find(L'\t');
+	if (tab >= 0) {
+		arg = cmd.Mid(tab + 1);
+		cmd = cmd.Left(tab);
+	}
+	cmd.Trim();
+	arg.Trim();
+	cmd.MakeLower();
+
+	CString res;
+
+	if (cmd == L"ping") {
+		res = L"OK\tfoc48";
+	}
+	else if (cmd == L"status") {
+		res = L"OK\t" + SilaStatus();
+	}
+	else if (cmd == L"progress") {
+		res.Format(L"OK\t%.1f", SilaProgress());
+	}
+	else if (cmd == L"frames") {
+		res.Format(L"OK\t%d", bMeasuring ? iFrame : silaFrames);
+	}
+	else if (cmd == L"experiment") {
+		res = L"OK\t" + (expName.IsEmpty() ? parameters.ExpName() : expName);
+	}
+	else if (cmd == L"path") {
+		res = L"OK\t" + (filePath.IsEmpty() ? parameters.FilePath() : filePath);
+	}
+	else if (cmd == L"duration") {
+		res.Format(L"OK\t%.1f", measurementDuration);
+	}
+	else if (cmd == L"uv") {
+		res.Format(L"OK\t%d", bSilaUvOn ? 1 : 0);
+	}
+	else if (cmd == L"set.experiment") {
+		if (arg.IsEmpty()) {
+			res = L"ERR\texperiment name must not be empty";
+		}
+		else {
+			expName = arg;
+			parameters.ExpName(arg);
+			filePath = parameters.FilePath();
+			res = L"OK\t" + expName;
+		}
+	}
+	else if (cmd == L"set.path") {
+		if (arg.IsEmpty()) {
+			res = L"ERR\tpath must not be empty";
+		}
+		else if (!dirExists(arg) && !CreateDirectory(arg, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) {
+			res = L"ERR\tcould not create " + arg;
+		}
+		else {
+			parameters.ExpName(expName);
+			parameters.ExportPath(arg);
+			filePath = parameters.FilePath();
+			bFilePathSet = true;
+			res = L"OK\t" + filePath;
+		}
+	}
+	else if (cmd == L"set.duration") {
+		double d = _wtof(arg);
+		if (d <= 0.0 || d > 86400.0) {
+			res = L"ERR\tduration must be between 0 and 86400 seconds";
+		}
+		else {
+			measurementDuration = d;
+			parameters.Duration(d);
+			res.Format(L"OK\t%.1f", measurementDuration);
+		}
+	}
+	else if (cmd == L"uv.on" || cmd == L"uv.off") {
+		CString sErr;
+		if (SilaSetUv(cmd == L"uv.on", sErr))
+			res.Format(L"OK\t%d", bSilaUvOn ? 1 : 0);
+		else
+			res = L"ERR\t" + sErr;
+	}
+	else if (cmd == L"measure.start") {
+		CString sErr;
+		if (SilaStartMeasurement(sErr))
+			res = L"OK\tstarted";
+		else
+			res = L"ERR\t" + sErr;
+	}
+	else if (cmd == L"measure.stop") {
+		CString sErr;
+		if (SilaStopMeasurement(sErr))
+			res = L"OK\t" + silaRoot;
+		else
+			res = L"ERR\t" + sErr;
+	}
+	else if (cmd == L"last.result") {
+		res.Format(L"OK\t%s\t%s\t%s\t%.3f\t%.3f\t%d\t%s",
+			silaRoot.IsEmpty() ? L"" : silaRoot.GetString(),
+			silaCsv.IsEmpty() ? L"" : silaCsv.GetString(),
+			silaStats.IsEmpty() ? L"" : silaStats.GetString(),
+			silaStartedAt, silaFinishedAt, silaFrames,
+			silaLastStatus.GetString());
+	}
+	else if (cmd == L"shutdown") {
+		res = L"OK\tbye";
+	}
+	else {
+		res = L"ERR\tunknown command " + cmd;
+	}
+
+	// the wire format is one line per response
+	res.Replace(L"\r", L" ");
+	res.Replace(L"\n", L" ");
+	return res;
+}
+
+CString CMainFrame::SilaStatus()
+{
+	if (bMeasuring || bSilaMode)
+		return L"Measuring";
+	return silaState;
+}
+
+// Progress of the running measurement [%].  The stop timer uses the same
+// duration, so this matches what the user sees in the status bar.
+double CMainFrame::SilaProgress() const
+{
+	if (!bMeasuring || measurementDuration <= 0.0)
+		return 0.0;
+	double elapsed = myNowSec() - silaStartedAt;
+	if (elapsed <= 0.0)
+		return 0.0;
+	double pct = 100.0 * elapsed / measurementDuration;
+	if (pct < 0.0) pct = 0.0;
+	if (pct > 100.0) pct = 100.0;
+	return pct;
+}
+
+// Starts one measurement for the SiLA server.  The camera is started in
+// StartMeasurement(); a failure there leaves bGrabbing FALSE, which is the only
+// reliable "camera not ready" signal we have.
+bool CMainFrame::SilaStartMeasurement(CString& sErr)
+{
+	if (bMeasuring) {
+		sErr = L"a measurement is already running";
+		return false;
+	}
+	if (m_camera == NULL) {
+		sErr = L"camera not initialised";
+		return false;
+	}
+	if (filePath.IsEmpty() && parameters.FilePath().IsEmpty()) {
+		sErr = L"no output path configured";
+		return false;
+	}
+
+	// SiLA semantics first: set the flag so StopMeasurement() saves headless.
+	bSilaMode = true;
+	silaMessage.Empty();
+	silaFrames = 0;
+	silaStartedAt = myNowSec();
+	silaFinishedAt = 0.0;
+	silaLastStatus = L"Running";
+
+	StartMeasurement();          // resets the buffers, starts the camera and the stop timer
+	if (!bMeasuring) {
+		bSilaMode = false;
+		silaState = L"Error";
+		sErr = L"camera did not start (check the pylon connection)";
+		return false;
+	}
+
+	silaState = L"Measuring";
+	return true;
+}
+
+// Stops a SiLA measurement early and saves what has been acquired.
+bool CMainFrame::SilaStopMeasurement(CString& sErr)
+{
+	if (!bMeasuring) {
+		sErr = L"no measurement is running";
+		return false;
+	}
+	silaState = L"Stopping";
+	StopMeasurement();           // sees bSilaMode and saves headless
+	if (silaLastStatus == L"Error") {
+		sErr = silaMessage;
+		return false;
+	}
+	return true;
+}
+
+// UV illumination (380 nm) through the stimulation board.
+bool CMainFrame::SilaSetUv(bool bOn, CString& sErr)
+{
+	long long int exposure = -1;
+	if (m_camera != NULL) {
+		try {
+			exposure = (long long int)m_camera->ExposureTime();
+		}
+		catch (...) {
+			exposure = -1;
+		}
+	}
+	if (!bStimulationBoardOK) {
+		sErr = L"the stimulation board is not connected";
+		return false;
+	}
+	if (stimulationBoard.setUV(bOn ? 1 : 0, bUvFlash, exposure) == 0 && bOn) {
+		sErr = L"the stimulation board did not accept the UV command";
+		return false;
+	}
+	bSilaUvOn = bOn;
+	return true;
+}
+
+// Headless save: the same file set as Save(), but without the dialog.
+//
+//   <exportPath>\<experiment>\<YYYYMMDD><a..z>.csv        traces
+//   ...xml / ...stats.xml / ...trace.csv / ...bmp / ...avi
+//
+// The measurement name is the first free <date><letter> in the experiment
+// folder - the same names SaveDialogWn::updateMeaList() offers to the user.
+bool CMainFrame::SilaSaveHeadless(CString& sRoot, CString& sErr)
+{
+	if (expName.IsEmpty())
+		expName = parameters.ExpName();
+	if (filePath.IsEmpty())
+		filePath = parameters.FilePath();
+	if (filePath.IsEmpty()) {
+		sErr = L"no output path configured";
+		return false;
+	}
+
+	if (!dirExists(filePath) && !CreateDirectory(filePath, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) {
+		sErr = L"could not create " + filePath;
+		return false;
+	}
+
+	CString base = filePath + L"\\" + myDateStamp();
+	CString root;
+	for (wchar_t c = L'a'; c <= L'z'; c++) {
+		CString name;
+		name.Format(L"%s%c", base.GetString(), c);
+		if (!fileExists((name + L".csv").GetString())) {
+			root = name;
+			meaName = name.Mid(base.GetLength());
+			break;
+		}
+	}
+	if (root.IsEmpty()) {
+		sErr = L"no free measurement name for " + base;
+		return false;
+	}
+
+	CString outFileTrace = root + L".csv";
+	CString outFileParam = root + L".xml";
+	CString outFileStats = root + L".stats.xml";
+	CString outFileTraceStats = root + L".trace.csv";
+	CString outFileImg = root + L".bmp";
+	CString outFileVideo = root + L".avi";
+
+	printf("SiLA save: writing traces to %ls\n", outFileTrace.operator LPCWSTR());
+
+	writeTraces(outFileTrace);
+	parameters.write(outFileParam);
+	writeStats(outFileStats);
+	if (parameters.SaveTraceStats())
+		saveTraceStats(outFileTraceStats);
+
+	if (m_ptrGrabResult.IsValid() && m_ptrGrabResult->GrabSucceeded()) {
+		CPylonImage imgOut;
+		imgOut.AttachGrabResultBuffer(m_ptrGrabResult);
+		imgOut.Save(ImageFileFormat_Bmp, ((CStringA)outFileImg).GetString());
+		imgOut.Release();
+	}
+	if (parameters.SaveVideo()) {
+		saveAvi(outFileVideo);
+		bKeepUncompressedVideo = false;
+		if (parameters.CompressVideo())
+			compressFile(outFileVideo, bKeepUncompressedVideo);
+	}
+
+	rootName = root;
+	silaRoot = root;
+	silaCsv = outFileTrace;
+	silaStats = outFileStats;
+
+	// Persist the session pointer for the next start (same as Save()).
+	{
+		Foc48Config cfg;
+		cfg.parameterFile = parameterFile;
+		cfg.exportPath = parameters.ExportPath();
+		cfg.experimentName = expName;
+		cfg.measurementName = meaName;
+		cfg.lastCsv = outFileTrace;
+		cfg.lastSaved = myDateStamp() + L" " + myTimeStamp();
+		try {
+			if (m_camera != NULL)
+				cfg.cameraSerial = CString(m_camera->GetDeviceInfo().GetSerialNumber().c_str());
+		}
+		catch (...) {
+		}
+		CString cfgPath = Foc48Config::defaultPath();
+		if (!cfg.save(cfgPath))
+			printf("Could not write config %ls\n", cfgPath.operator LPCWSTR());
+	}
+
+	sRoot = root;
+	return true;
+}
+
+// Starts FOC48SilaServer.exe from the program directory (if present).  The
+// server is a separate process: it serves SiLA 2 (gRPC/TLS) and reaches the
+// instrument only through the pipe above.  A second instance exits by itself
+// (single-instance mutex), so calling this from two GUIs is harmless.
+void CMainFrame::SilaLaunchServer()
+{
+	wchar_t exePath[MAX_PATH] = { 0 };
+	if (::GetModuleFileNameW(NULL, exePath, MAX_PATH) == 0)
+		return;
+
+	CString dir(exePath);
+	int slash = dir.ReverseFind(L'\\');
+	if (slash < 0)
+		return;
+	dir = dir.Left(slash);
+
+	CString server = dir + L"\\sila\\FOC48SilaServer.exe";
+	if (!fileExists(server.GetString())) {
+		// fall back to the program directory itself (development build)
+		server = dir + L"\\FOC48SilaServer.exe";
+	}
+	if (!fileExists(server.GetString())) {
+		printf("SiLA server not found (%ls) - automation only through the pipe\n", server.operator LPCWSTR());
+		return;
+	}
+
+	CString args;
+	args.Format(L"--pipe \"%s\"", m_sila.PipeName().GetString());
+
+	SHELLEXECUTEINFOW sei = { 0 };
+	sei.cbSize = sizeof(sei);
+	sei.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOCLOSEPROCESS;
+	sei.lpFile = server;
+	sei.lpParameters = args;
+	sei.lpDirectory = dir;
+	sei.nShow = SW_HIDE;
+
+	if (ShellExecuteExW(&sei)) {
+		if (sei.hProcess != NULL)
+			CloseHandle(sei.hProcess);
+		printf("SiLA server started: %ls\n", server.operator LPCWSTR());
+	}
+	else {
+		printf("SiLA server could not be started (%lu)\n", GetLastError());
 	}
 }
 
@@ -490,6 +906,16 @@ int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct)
 		m_wndStatusBar.SetPaneInfo(i, nID, nStyle, nWidth);
 	}
 	//int timerID = SetTimer(MY_TIMER_UPDATE_ID, MY_TIMER_UPDATE_LAG, myTimerUpdate);
+
+	// -----------------------------------------------------------------------
+	// Automation: publish the named-pipe bridge and start the SiLA 2 server.
+	// Both are optional - without them the program is the interactive GUI it
+	// has always been.
+	// -----------------------------------------------------------------------
+	if (!m_sila.Start(this))
+		printf("SilaBridge: automation interface not available\n");
+	SilaLaunchServer();
+
 	return 0;
 }
 
@@ -703,6 +1129,11 @@ void CMainFrame::OnClose()
 	KillTimer(updateScreenTimer);
 	KillTimer(measurementStartTimer);
 	KillTimer(measurementStopTimer);
+
+	// automation first: no request may reach the UI thread while it tears down
+	m_sila.Stop();
+	bSilaMode = false;
+	silaState = L"Idle";
 
 	bMeasuring = false;
 	StopCamera();
@@ -1867,6 +2298,7 @@ bool CMainFrame::InitStimulationBoard()
 		//bExternalTrigger
 		int nStim = stimulationBoard.setStimulation(0);
 		bExternalTrigger = false;
+		bStimulationBoardOK = true;
 
 		stimulationBoard.write("q\0", 2); //bQuiet
 

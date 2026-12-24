@@ -3,13 +3,33 @@
 ## Status
 
 * Feature definition: `features/FOC48Controller.sila.xml` (validated against
-  `FeatureDefinition.xsd`, 2026-12-23).
-* Server implementation: **not yet compiled**.
-* Intended library: `sila_cxx` (FDL -> generated C++23 server, gRPC).
-* Current toolchain: VS 2022 Build Tools 17.14 / MSVC 14.44. `sila_cxx` requires
-  **MSVC 19.52 (Visual Studio 2026) or later**; the VS 2026 Build Tools
-  bootstrapper is reachable, but that installation is the blocker before the
-  server can be built.
+  `FeatureDefinition.xsd`).
+* Server: `sila/` (separate executable `FOC48SilaServer.exe`), built with
+  `sila_cxx` (C++23, gRPC/TLS).  Toolchain: Visual Studio 2026 Build Tools
+  (MSVC 19.5x) - `sila_cxx` does not build with VS 2022 (MSVC 19.4).
+* GUI side: `include/SilaBridge.h` / `source/SilaBridge.cpp` (named-pipe server
+  in `FOC48.exe`) plus the automation block in `source/MainFrm.cpp`.
+* The FDL is the contract for both sides; codegen produces the client types too,
+  so a future GUI is a thin SiLA client of this server.
+
+## Architecture (implemented)
+
+```
+FOC48.exe (MFC, static /MT, owns camera + analysis + files)
+  CMainFrame ── SilaBridge (named pipe \\.\pipe\foc48-sila, UI-thread marshalling)
+FOC48SilaServer.exe (sila_cxx, gRPC + TLS, C++23)
+  Foc48Controller ── Foc48Pipe (pipe client)
+  GUI client ── SiLA 2 ── FOC48SilaServer.exe
+```
+
+Two processes, not one, because the GUI must stay a self-contained static
+bundle (`bin\`, `/MT`, static MFC) while `sila_cxx` needs C++23 and shared
+gRPC/OpenSSL libraries.  `FOC48.exe` starts the server hidden at launch and
+deletes nothing when it is missing (automation is optional).
+
+No MFC call ever happens on a SiLA worker thread: the pipe thread posts
+`WM_SILA_REQUEST` to `CMainFrame`, waits for the UI thread to fill the response
+and returns it.  See `include/SilaBridge.h` for the command list.
 
 ## Feature surface (v1.0)
 
@@ -36,66 +56,48 @@ Core features provided by the server framework: `SiLAService`; `LockController`
 should be added so an external scheduler and the GUI client cannot control the
 instrument simultaneously.
 
-## Integration with the MFC application
-
-```
-FOC48.exe (MFC, UI thread)
-  CMainFrame ── SilaBridge (command queue / named pipe)
-  SilaBridge ── FOC48SilaServer.exe (sila_cxx, gRPC, worker threads)
-  GUI client ── SiLA 2 ── FOC48SilaServer.exe
-```
-
-Two options:
-
-1. **Separate `FOC48SilaServer.exe` (recommended for the first build).**  Build
-   it with CMake/`sila_cxx` and a `/MD` runtime, keep the existing MFC build
-   (`/MT`) unchanged, and communicate over a local named pipe.  `FOC48.exe`
-   starts it at launch and passes the pipe name/port.
-2. **In-process server.**  Link `sila_cxx` and gRPC into the MFC executable.
-   This requires matching the C++ standard (23), runtime (`/MT` vs `/MD`) and
-   static/dynamic dependencies, and makes the executable much larger.
-
-`SilaBridge` must never call MFC from a gRPC worker thread.  Each command is
-queued to the UI thread (`PostMessage`/`WM_APP` + condition variable) and the
-handler waits for the result.  Only simple values cross the boundary
-(status/progress/paths); images stay out of v1.
-
-Command mapping:
+## Integration with the MFC application (implemented)
 
 | SiLA command | C++ action |
 |---|---|
-| `StartMeasurement` | `CMainFrame::StartMeasurement()` (camera must be grabbing; configured duration/path/name) |
-| `StopMeasurement` | new `StopMeasurementFromSila()`: stop grabbing/timers, save headless (no `SaveDialog`), keep the app/server alive |
-| `UvOn` / `UvOff` | `stimulationBoard.setUV(true/false, bUvFlash, m_camera->ExposureTime())`; error if no board |
-| `SetExperimentName` | `parameters.ExpName(...)` + `expName`; reject empty/while measurement if desired |
-| `SetPath` | validate/create directory, `parameters.ExportPath(...)` + `filePath` |
+| `StartMeasurement` | `CMainFrame::SilaStartMeasurement()` → `StartMeasurement()` with `bSilaMode` set: camera starts, stop timer arms, observable progress |
+| `StopMeasurement` | `CMainFrame::SilaStopMeasurement()` → `StopMeasurement()`; sees `bSilaMode`, saves headless and keeps the application alive |
+| `UvOn` / `UvOff` | `CMainFrame::SilaSetUv()` → `stimulationBoard.setUV(on/off, bUvFlash, m_camera->ExposureTime())`; error when `bStimulationBoardOK` is false |
+| `SetExperimentName` | `expName` + `parameters.ExpName(...)`; `filePath` recomputed |
+| `SetPath` | creates the directory, `parameters.ExportPath(...)` + `filePath`, `bFilePathSet = true` |
 | `SetDuration` | `measurementDuration` (and `parameters.Duration(...)`) |
-| `Status` / `Progress` | `bMeasuring`, `iFrame`, `measurementStartTime`, `m_time` |
-| `LastResult` | headless `rootName`, CSV/stats paths, frame count, timestamps |
+| `Status` / `Progress` / `UvState` | `bMeasuring`/`bSilaMode`, elapsed time / `measurementDuration`, `bSilaUvOn` (polled once per second) |
+| `LastResult` | `silaRoot`, `silaCsv`, `silaStats`, `silaStartedAt`, `silaFinishedAt`, `silaFrames`, `silaLastStatus` |
 
-`StartMeasurement` currently uses the GUI measurement schedule and `StopMeasurement`
-may save/close the application.  For SiLA the first implementation must add
-headless start/stop/save paths that do not open dialogs and do not close the
-server.
+`SilaSaveHeadless()` is the dialog-free twin of `Save()`: it picks the first
+free `<exportPath>\<experiment>\<YYYYMMDD><a..z>` root, writes `.csv`, `.xml`,
+`.stats.xml`, optional `.trace.csv`, `.bmp` and `.avi`, and updates
+`%ProgramData%\foc48.json`.  Only simple values cross the pipe (status,
+progress, paths); images stay inside the GUI.
 
 ## Server configuration / security
 
-* Port: 50052 by default; host/port configurable in `%ProgramData%\foc48.json`
-  (`sila` section) or command line.
-* `sila_cxx` requires TLS; it creates a persistent self-signed identity in a data
-  directory (`%ProgramData%\FOC48\sila`).  Clients trust the server by UUID or
-  certificate; discovery is not supported on Windows in `sila_cxx` 1.0.
+* Port: 50052 by default (`--port`, or `FOC48_SILA_PORT`); `--host` defaults to
+  `0.0.0.0` for a lab network, `127.0.0.1` restricts it to the machine.
+* TLS is always on (SiLA requirement).  On first start the server creates a
+  certificate and a UUID in `%ProgramData%\FOC48\sila` (`--data-dir`); clients
+  pin the server with `sila::Trust::pin("<uuid>")`.
 * Server name/type/description/version: `FOC48`, `FOC48Controller`, `1.0`.
-* Add `LockController`; clients (scheduler/LES or GUI) acquire the lock before
-  controlling the instrument.
+* One server instance per session (mutex `Local\FOC48SilaServer`).
+* Supervision: three failed `ping`s (about 15 s) end the server, so a scheduler
+  sees the instrument as unavailable instead of a dead feature.
+* Next step: `LockController` so an external scheduler and the GUI client cannot
+  control the instrument simultaneously.
 
-## Build/toolchain note
+## Build
 
-`sila_cxx` dependencies: gRPC, protobuf, OpenSSL, pugixml, mdns (vcpkg).  The
-repository has CMake 3.31 and vcpkg 2025-11-19; the VS 2026 Build Tools
-bootstrapper is available at `https://aka.ms/vs/18/release/vs_BuildTools.exe`.
+```bat
+build_sila.bat
+```
 
-Until VS 2026 + `sila_cxx` are installed, the generated server C++ cannot be
-compiled.  The older `sila_cpp` (C++17, Qt/gRPC) could build with VS 2022 but is
-superseded by `sila_cxx`; a hand-written gRPC server is not recommended because
-it would lose SiLA conformance, TLS, observability and error handling.
+It configures `sila/` with the VS 2026 toolchain and the `sila_cxx` vcpkg
+toolchain, builds `FOC48SilaServer.exe` + `foc48-sila-selftest.exe` and deploys
+them with their DLLs to `bin\sila\`.  Details in `sila/README.md`.
+
+`FOC48.exe` does not link SiLA: the static `bin\` bundle (no VC redistributable,
+no MFC DLL) only gains the optional `bin\sila\` folder.

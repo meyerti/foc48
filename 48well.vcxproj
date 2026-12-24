@@ -286,6 +286,7 @@
     <ClCompile Include="source\myPlot.cpp" />
     <ClCompile Include="source\my_ssAVI.cpp" />
     <ClCompile Include="source\SaveDialogWn.cpp" />
+    <ClCompile Include="source\SilaBridge.cpp" />
     <ClCompile Include="source\tinyxml2.cpp" />
     <ClCompile Include="source\trace.cpp" />
     <ClCompile Include="source\USBstimulationBoard.cpp" />
@@ -310,6 +311,7 @@
     <ClInclude Include="include\my_ssAVI.h" />
     <ClInclude Include="include\Parameters.h" />
     <ClInclude Include="include\SaveDialogWn.h" />
+    <ClInclude Include="include\SilaBridge.h" />
     <ClInclude Include="include\tinyxml2.h" />
     <ClInclude Include="include\trace.h" />
     <ClInclude Include="include\USBstimulationBoard.h" />

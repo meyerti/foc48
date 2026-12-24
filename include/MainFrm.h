@@ -19,6 +19,7 @@ class myPlot;
 #include "circular_buffer.h"
 #include "Parameters.h"
 #include "USBstimulationBoard.h"
+#include "SilaBridge.h"
 
 // Following line is for memory recorded files.
 //#define USE_MY_MEM_FILE	1
@@ -189,6 +190,39 @@ public:
 
 	void StartMeasurement();
 	void StopMeasurement();
+
+	// -----------------------------------------------------------------------
+	// Automation surface (SiLA 2).  The GUI owns the instrument, so the SiLA
+	// server drives these methods through the named-pipe bridge instead of
+	// touching the camera itself.  Everything here runs on the UI thread.
+	//
+	//   bSilaMode    a measurement was started by SiLA: no save dialog, no
+	//                automatic OnClose() at the end of the measurement
+	//   silaState    Idle | Measuring | Stopping | Error
+	//   silaLast*    result of the last SiLA (headless) measurement
+	// -----------------------------------------------------------------------
+	SilaBridge m_sila;
+	bool    bSilaMode = false;
+	CString silaState = L"Idle";
+	CString silaMessage;
+	CString silaRoot;
+	CString silaCsv;
+	CString silaStats;
+	CString silaLastStatus = L"Idle";
+	double  silaStartedAt = 0.0;
+	double  silaFinishedAt = 0.0;
+	int     silaFrames = 0;
+	bool    bSilaUvOn = false;
+	bool    bStimulationBoardOK = false;   // set by InitStimulationBoard()
+
+	bool    SilaStartMeasurement(CString& sErr);
+	bool    SilaStopMeasurement(CString& sErr);
+	bool    SilaSetUv(bool bOn, CString& sErr);
+	bool    SilaSaveHeadless(CString& sRoot, CString& sErr);
+	double  SilaProgress() const;
+	CString SilaStatus();
+	CString ExecuteSilaRequest(const CString& request);
+	void    SilaLaunchServer();
 	
 	void StartCamera();
 	void StopCamera();
@@ -358,6 +392,7 @@ protected:  // control bar embedded members
 	// Generated message map functions
 	//{{AFX_MSG(CMainFrame)
 	afx_msg int OnCreate(LPCREATESTRUCT lpCreateStruct);
+	afx_msg LRESULT OnSilaRequest(WPARAM wParam, LPARAM lParam);
 	DECLARE_MESSAGE_MAP()
 };
 

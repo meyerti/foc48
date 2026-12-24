@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  FOC48 - SiLA/automation test parameters.
+
+  Same camera-only setup as params_smoke.xml, but the program keeps running so
+  the automation pipe (and later the SiLA server) can drive several
+  measurements: short duration, many measurements, no auto close.
+-->
+<Parameters>
+  <!-- camera -->
+  <bSimulate>0</bSimulate>
+  <binningFactor>1</binningFactor>
+  <imgWidth>0</imgWidth>
+  <imgHeight>0</imgHeight>
+  <xOffset>0</xOffset>
+  <yOffset>0</yOffset>
+  <cameraClock>1000000000</cameraClock>
+  <exposureTime>5000</exposureTime>
+  <frameRate>20</frameRate>
+  <Gain>25.0</Gain>
+  <reverseX>0</reverseX>
+  <reverseY>0</reverseY>
+
+  <!-- analysis -->
+  <pixThresh>127</pixThresh>
+  <pixUse>0.020</pixUse>
+  <peakThresh>0.600</peakThresh>
+  <noiseThresh>8.000</noiseThresh>
+  <xGrid>18.000</xGrid>
+  <yGrid>9.000</yGrid>
+  <ratioRows>0.400</ratioRows>
+  <ratioCols>0.500</ratioCols>
+
+  <!-- schedule -->
+  <duration>6.0</duration>
+  <saveTime>120.0</saveTime>
+  <interval>1</interval>
+  <measurements>1000</measurements>
+  <autoSave>0</autoSave>
+  <autoClose>0</autoClose>
+
+  <!-- trace buffers -->
+  <slowBufferSize>501</slowBufferSize>
+  <fastBufferSize>15</fastBufferSize>
+  <peakBufferSize>21</peakBufferSize>
+
+  <!-- output -->
+  <saveVideo>0</saveVideo>
+  <compressVideo>0</compressVideo>
+  <saveTraceStats>0</saveTraceStats>
+  <imageBuffer>16</imageBuffer>
+  <exportPath>C:\labhub\Repos\meyerti\foc48\run\data\sila</exportPath>
+  <suffix></suffix>
+
+  <!-- stimulation board: not present for this test -->
+  <arduinoPort>4</arduinoPort>
+  <externalTrigger>0</externalTrigger>
+  <uvFlash>0</uvFlash>
+  <bStimulate>0</bStimulate>
+  <RR>0</RR>
+
+  <!-- plot colours + menu state (0 = MED1 centroid, no calibration) -->
+  <colorByTwitch>1</colorByTwitch>
+  <colorByBase>0</colorByBase>
+  <mySet_mskEHM>0x00000000</mySet_mskEHM>
+</Parameters>

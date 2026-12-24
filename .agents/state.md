@@ -25,10 +25,12 @@
   day-0 references for queries, normalization, QC and provenance.  `open-foc48`
   (Python) implements the per-plate SQLite schema; `%ProgramData%\foc48.json` is
   only a local session pointer.
-* **SiLA 2 / GUI (planned):** headless/CLI FOC48 starts a SiLA 2 server exposing
-  the imaging service; an external scheduler/LES or a GUI acts as a SiLA client.
-  `SiLAService` is mandatory, `LockController` arbitrates, and the GUI never
-  opens the camera directly.  The C++ app is not yet a SiLA server.
+* **SiLA 2 / GUI (implemented in two processes):** `FOC48.exe` stays the program
+  that owns camera, analysis and files and publishes an automation pipe
+  (`\\.\pipe\foc48-sila`); at launch it also starts `FOC48SilaServer.exe`
+  (`sila/`, built with `sila_cxx`), which is the SiLA 2 server.  A scheduler/LES
+  or a GUI acts as a SiLA client of that server.  `SiLAService` is mandatory,
+  `LockController` is the next step, and the GUI never opens the camera directly.
 * **Stimulation board:** ATmega32U4 board; UV LEDs (~380 nm) excite pole
   fluorescence for contrast/tracking; ~525 nm LEDs stimulate optogenetically
   modified cardiomyocytes; camera Line 4 / Exposure Active can synchronize the
@@ -110,14 +112,16 @@ These came from the project owner and are **not** negotiable without asking:
   **(verified: no MSVC/MFC/pylon/Windows SDK on that machine)**
 * `my48WellFF_vF.dll` and `lib/*.lib` are binary-only (source not in the repo),
   so the MED2 fit cannot be unit tested directly.
-* **SiLA server not implemented (verified 2026-12-23):** there is no `sila` /
-  `sila2` import, feature definition, gRPC endpoint or `serve` entry point in
-  this C++ app or in `open-foc48`; the SiLA material is a plan only.  The
-  recommended implementation is Python-first (`foc48/service.py`,
-  `foc48/sila_server.py`, `python -m foc48 serve`) using `unitelabs-sila`; the
-  C++ alternative is `sila_cxx`.  The current Python 3.14 environment lacks
-  `pandas`, `PyYAML`, `opencv`, `pypylon` and `sila`; `unitelabs-sila` 0.14.2 is
-  installable.
+* **SiLA server (2026-12-24):** implemented as `sila/` (separate
+  `FOC48SilaServer.exe` on `sila_cxx`) plus the pipe bridge in `FOC48.exe`
+  (`include/SilaBridge.h`, `source/SilaBridge.cpp`, automation block in
+  `source/MainFrm.cpp`).  Verified end to end over the pipe: `set.duration`,
+  `set.experiment`, `set.path`, `measure.start`, progress stream, headless save
+  (`run\data\sila\silatest\20261224a.*`) and `last.result` → `Finished`.
+  `FOC48.exe` builds with VS 2022 (2022 BuildTools has MFC).  The server itself
+  needs VS 2026/`sila_cxx`; a first `sila_cxx` build failed while compiling
+  protobuf (both Debug and Release, 13 jobs on a 16 GB machine), so the retry
+  builds Release only with `VCPKG_MAX_CONCURRENCY=6`.
 * **SiLA feature definition:** `features/FOC48Controller.sila.xml` (Start/Stop
   measurement, UV on/off, SetExperimentName, SetPath, SetDuration, observables
   and errors) was added and validated against the official

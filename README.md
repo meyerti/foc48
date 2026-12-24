@@ -44,12 +44,17 @@ references for cross-plate queries, normalization, QC and provenance.  The
 Python successor `smartlab-network/open-foc48` implements the per-plate SQLite
 schema and upload; `%ProgramData%\foc48.json` is only a local session pointer.
 
-**SiLA 2 / GUI idea (planned):** the program should run headless/CLI and start a
-SiLA 2 server on launch, exposing the imaging service (start/stop, status,
-progress, live image, well distances, results).  An external scheduler/LES or a
-GUI controls it as a SiLA client; the GUI never opens the camera directly.
-`SiLAService` is mandatory; `LockController` arbitrates between scheduler and
-GUI.  This is the target architecture, not yet fully implemented in this C++ app.
+**SiLA 2 / GUI separation:** the acquisition is meant to run unattended in a
+laboratory automation environment *and* be operated interactively.  The C++
+program therefore exposes a SiLA 2 server (`FOC48SilaServer.exe`,
+`features/FOC48Controller.sila.xml`) that an external scheduler/LES **or** a GUI
+acting as a SiLA client can drive: start/stop measurement, UV on/off, set
+experiment name, output path and duration, observable status/progress/UV and the
+last result.  `FOC48.exe` starts the server at launch and stays the component
+that owns camera, analysis and files; the server reaches it over the local
+automation pipe (`\\.\pipe\foc48-sila`), so no SiLA worker thread ever touches
+pylon or MFC.  `SiLAService` is mandatory; `LockController` arbitrates between
+scheduler and GUI.  See `docs/SILA_SERVER.md` and `sila/README.md`.
 
 **Stimulation board:** Arduino-compatible ATmega32U4 board in the instrument
 base, optical or electrical variants.  The optical board uses UV LEDs (~380 nm)
@@ -186,7 +191,41 @@ Startup resolution order:
 2. `%ProgramData%\foc48.json` (if it points to an existing parameter file),
 3. `C:\labhub\import\myrPlate.xml`.
 
-## Output files
+### SiLA 2 automation (scheduler, LES or GUI client)
+
+```
+   scheduler / LES ──┐
+                     ├─ SiLA 2 (gRPC + TLS) ── FOC48SilaServer.exe
+   GUI (SiLA client) ┘                                │  named pipe
+                                                      ▼
+                                                  FOC48.exe  (camera, analysis, files)
+```
+
+* `FOC48.exe` creates the pipe and starts `bin\sila\FOC48SilaServer.exe` at
+  launch (hidden).  The GUI keeps working exactly as before; the server is
+  optional and its absence only means "no automation".
+* The server serves `FOC48Controller` 1.0 from
+  `features/FOC48Controller.sila.xml`: `StartMeasurement` (observable, with
+  progress and frame count), `StopMeasurement`, `UvOn`, `UvOff`,
+  `SetExperimentName`, `SetPath`, `SetDuration`; observables `Status`,
+  `Progress`, `UvState`; properties `ExperimentName`, `Path`, `Duration`,
+  `LastResult`.
+* Measurements started over SiLA are **headless**: no save dialog, no
+  auto-close.  Files are written as
+  `<exportPath>\<experiment>\<YYYYMMDD><a..z>.{csv,xml,stats.xml,bmp,avi}`.
+* TLS is always on (SiLA requirement).  On first start the server creates a
+  certificate and a UUID in `%ProgramData%\FOC48\sila`; clients pin the server
+  with `sila::Trust::pin("<uuid>")`.  Port 50052 by default
+  (`--port`, or `FOC48_SILA_PORT`).
+* A smoke client is built with the server:
+  `foc48-sila-selftest <host:port> <uuid> [duration]`.
+
+Building the server needs the `sila_cxx` C++23 toolchain (Visual Studio 2026 /
+MSVC 19.5x, vcpkg for gRPC, protobuf, OpenSSL, pugixml, mdns); see
+`sila/README.md`.  The MFC program itself does **not** link SiLA - it only needs
+the pipe, so the static `bin\` bundle stays self-contained.
+
+
 
 For every measurement `<root name>.*`:
 
