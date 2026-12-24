@@ -49,8 +49,14 @@ is not in the repository.
 
 * The Basler camera **driver** (pylon runtime installer) must be installed on
   the acquisition PC.  The pylon DLLs themselves are included here.
-* The executable and `my48WellFF_vF.dll` are **unsigned**.  Windows 11 Smart
-  App Control blocks unsigned binaries; turn it off (administrator) or sign
-  both files with a trusted code-signing certificate.
+* The tracked `FOC48.exe` and `my48WellFF_vF.dll` are signed with the lab's
+  self-signed certificate (`FOC48-code-signing.cer`).  Re-run `sign_bin.ps1`
+  after every rebuild - a fresh build is unsigned, and Windows 11 Smart App
+  Control blocks unsigned binaries.
+* The optional SiLA 2 server lives in `bin\sila\` (`FOC48SilaServer.exe` plus
+  its gRPC/OpenSSL DLLs, deployed by `build_sila.bat`).  `FOC48.exe` starts it
+  at launch if it is there; without it the GUI is exactly the interactive
+  program described above.  See `docs/SILA_SERVER.md` and `sila/README.md`.
 * Optional video compression needs a local 7-Zip (`7za.exe`), configured in
   the parameter file/code.
+
