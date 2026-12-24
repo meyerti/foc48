@@ -23,15 +23,6 @@ std::wstring widen_error(const sila::Error& error)
 	return widen(error.to_string());
 }
 
-// "02:03" style duration for the remaining-time hint.
-std::wstring remaining_text(const std::optional<std::chrono::nanoseconds>& remaining)
-{
-	if (!remaining)
-		return {};
-	const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(*remaining).count();
-	return std::format(L"{:02}:{:02}", seconds / 60, seconds % 60);
-}
-
 }  // namespace
 
 SilaSession::SilaSession(HWND notify) : notify_(notify)
@@ -222,16 +213,19 @@ void SilaSession::execute(const Job& job)
 			return;
 		}
 		{
-			std::lock_guard lock(mutex_);
-			channel_ = std::make_shared<sila::Channel>(*connected);
-			connected_ = true;
+			auto fresh = std::make_shared<sila::Channel>(*connected);
+			{
+				std::lock_guard lock(mutex_);
+				channel_ = fresh;
+				connected_ = true;
+			}
+			fc::FOC48ControllerClient client(*fresh);
+			log(std::format(L"connected to {} (pin {})", widen(job.text), widen(job.text2)));
+			post(Event::Connected);
+			start_subscriptions(*fresh);
+			read_configuration(client);
+			read_result(client);
 		}
-		fc::FOC48ControllerClient client(*channel);
-		log(std::format(L"connected to {} (pin {})", widen(job.text), widen(job.text2)));
-		post(Event::Connected);
-		start_subscriptions(*channel_);
-		read_configuration(client);
-		read_result(client);
 		return;
 	}
 

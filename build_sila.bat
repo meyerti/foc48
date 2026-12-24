@@ -32,8 +32,12 @@ set "TOOLCHAIN=%SILA_SRC%\build\windows-msvc-release\vcpkg_installed\vcpkg\scrip
 "%CMAKE%" -S sila -B "%BUILD_DIR%" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="%TOOLCHAIN%" -DCMAKE_PREFIX_PATH="%SILA_INSTALL%" -DVCPKG_TARGET_TRIPLET=%TRIPLET% -DVCPKG_OVERLAY_TRIPLETS="%CD%\sila\triplets"
 if errorlevel 1 exit /b 1
 
-"%CMAKE%" --build "%BUILD_DIR%"
+"%CMAKE%" --build "%BUILD_DIR%" --target FOC48SilaServer
 if errorlevel 1 exit /b 1
+if exist "%BUILD_DIR%\build.ninja" (
+	"%CMAKE%" --build "%BUILD_DIR%" --target FOC48SilaGui
+	if errorlevel 1 echo WARNING: FOC48SilaGui failed to build - the server is deployed anyway
+)
 
 if not exist "%DEPLOY%" mkdir "%DEPLOY%"
 copy /y "%BUILD_DIR%\bin\FOC48SilaServer.exe" "%DEPLOY%\" >nul
